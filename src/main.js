@@ -71,7 +71,12 @@ gl.setPixelRatio(Math.min(2, devicePixelRatio)); gl.shadowMap.enabled = true;
 cam.up.set(0, 0, 1);
 canvas.addEventListener('pointerdown', down);                      // before the orbit controls, so a drag can claim the pointer
 const orbit = new OrbitControls(cam, canvas); orbit.enableDamping = true; orbit.dampingFactor = .12; orbit.minDistance = 30; orbit.maxDistance = 1200;
-const dark = matchMedia('(prefers-color-scheme: dark)'), tint = () => { scene.background = new THREE.Color(dark.matches ? '#24221f' : '#dcd6ca'); }; tint(); dark.addEventListener('change', () => { tint(); draw(); });
+/** N, E, S and W standing around the castle, always turned toward you */
+const compass = Object.fromEntries(['N', 'E', 'S', 'W'].map(t => {
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 128; g.font = '600 104px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(t, 64, 70);
+  const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); scene.add(m); return [t, m];
+}));
+const dark = matchMedia('(prefers-color-scheme: dark)'), tint = () => { for (const m of Object.values(compass)) m.material.color.set(dark.matches ? '#d9a27c' : '#8a5a3c'); scene.background = new THREE.Color(dark.matches ? '#24221f' : '#dcd6ca'); }; tint(); dark.addEventListener('change', () => { tint(); draw(); });
 scene.add(new THREE.HemisphereLight('#ffffff', '#c9b9a0', 2.3));
 const fill = new THREE.DirectionalLight('#ffffff', .9); cam.add(fill); scene.add(cam);   // a little light from where you stand
 const sun = new THREE.DirectionalLight('#fff2dc', 2.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0006; sun.shadow.normalBias = .35; scene.add(sun, sun.target);
@@ -106,6 +111,7 @@ function show({ r, error }, final) {
   if (doc.style.finish !== 'stone' && !dragging) { const g = new THREE.BufferGeometry(); g.setAttribute('position', castle.geometry.attributes.position); edges.geometry = new THREE.EdgesGeometry(g, 20); }
   const mx = (r.min[0] + r.max[0]) / 2, my = (r.min[1] + r.max[1]) / 2, R = Math.max(r.max[0] - r.min[0], r.max[1] - r.min[1], r.max[2]) * .9;
   if (!dragging) {
+    const s = clamp(R * .1, 7, 16), o = s * .9; for (const [t, x, y] of [['N', mx, r.max[1] + o], ['S', mx, r.min[1] - o], ['E', r.max[0] + o, my], ['W', r.min[0] - o, my]]) { compass[t].position.set(x, y, s * .45); compass[t].scale.setScalar(s); }
     sun.position.set(mx - R * .9, my - R * 1.5, R * 2.1); sun.target.position.set(mx, my, 0); Object.assign(sun.shadow.camera, { left: -R * 1.3, right: R * 1.3, top: R * 1.3, bottom: -R * 1.3, near: 1, far: R * 6 }); sun.shadow.camera.updateProjectionMatrix();
     const h = PLATE / 2 / (doc.style.scale / 100), l = [[-h, -h], [h, -h], [h, h], [-h, h]]; plate.geometry.setAttribute('position', new THREE.Float32BufferAttribute(l.flatMap((a, i) => [mx + a[0], my + a[1], 0, mx + l[(i + 1) % 4][0], my + l[(i + 1) % 4][1], 0]), 3)); plate.geometry.computeBoundingSphere();
   }
