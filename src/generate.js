@@ -1,5 +1,5 @@
 // Random castles in the style of the original, always on the battlement grid.
-import { W, P, PH, FL, SIDES, OPP, topLen, layout, sideOf, sideRect, grow, hits, inside, openingAt, ladderAt } from './layout.js';
+import { W, P, PH, FL, LW, SIDES, OPP, topLen, layout, sideOf, sideRect, grow, hits, inside, openingAt, ladderAt } from './layout.js';
 import { rng, hash } from './stone.js';
 import { symmetrize, dropLoose } from './align.js';
 
@@ -86,6 +86,24 @@ export function addOpening(doc, host, side, o, clear = 4) {
   if (!s || s[1] - s[0] < o.w) return null;
   const u = o.u ?? r1((s[0] + s[1]) / 2); if (busy(L, doc, i, side, u, o.w, z0, z0 + o.h)) return null;
   const f = { id: newId(doc), kind: 'opening', host: host.id, side, ...o, u }; doc.features.push(f); return f;
+}
+/**
+ * Puts an opening on one wall as near as possible to a chosen spot: u along the wall, z up from its foot (the opening's middle).
+ * Slides along the wall, then up or down, past whatever is in the way. Returns it, or null when that wall has no room.
+ */
+export function addAt(doc, host, side, o, { u = 0, z = null } = {}) {
+  const L = layout(doc), i = L.parts.get(host.id), f = sideOf(i.body, side); if (host.kind === 'leanto' && side === OPP[host.side]) return null;
+  const near = (a, b) => Math.abs(a - u) - Math.abs(b - u), w = r1(Math.min(o.w, f.len - 5.6)); if (w < 1) return null;
+  const ladders = doc.features.filter(q => q.kind === 'ladder').map(q => ladderAt(L, q) && { a: ladderAt(L, q), u: q.u }).filter(Boolean).map(q => ({ r: sideRect(q.a.f, q.u - LW / 2 - .5, q.u + LW / 2 + .5, -.3, q.a.run + 1.5), z0: q.a.foot, z1: q.a.top }));
+  const lim = (f.len - w) / 2 - 2.8, us = [u, 0]; for (let k = -Math.floor(lim * 2); k <= lim * 2; k++) us.push(k / 2);
+  const line = [...new Set(us.map(v => r1(Math.max(-lim, Math.min(lim, v)))))].sort(near);
+  const clear = (v, z0, z1) => { const r = sideRect(f, v - w / 2 - .5, v + w / 2 + .5, .05, 2); return !busy(L, doc, i, side, v, w, z0, z1) && !ladders.some(q => hits(r, q.r) && q.z0 < z1 && q.z1 > z0) && !L.infos.some(j => j !== i && j.p.kind !== 'yard' && j.base < z1 && j.crown > z0 && hits(r, j.p.kind === 'tower' && z1 > j.zb || j.p.kind === 'house' && z1 > j.eave - 1 ? j.top : j.body)); };
+  const put = (v, zz, h) => { const q = { id: newId(doc), kind: 'opening', host: host.id, side, ...o, w, h, u: v, z: zz }; doc.features.push(q); return q; };
+  if (o.z === 'deck') { for (const v of line) { const a = openingAt(L, { ...o, w, host: host.id, side, u: v }); if (a && clear(v, a.z0, a.z1)) return put(v, 'deck', o.h); } return null; }
+  const top = (i.p.kind === 'tower' ? i.zb - (doc.style.slope ? i.p.overhang : 0) : i.p.kind === 'house' ? i.eave - 1 : i.crown - i.p.d * .64) - i.base, h = r1(Math.min(o.h, top - 4)), most = top - h - 1.5; if (h < 3) return null;
+  const want = Math.max(0, Math.min(most, z === null ? o.z : z - h / 2)), zs = [want]; if (o.z !== 0) for (let k = 1; k * 2 < top; k++) zs.push(want + k * 2, want - k * 2);
+  for (const q of o.z === 0 ? [0] : zs) if (q >= (o.z === 0 ? 0 : Math.min(3, most)) && q <= most + .01) for (const v of line) if (clear(v, i.base + q, i.base + q + h)) return put(v, r1(q), h);
+  return null;
 }
 function busy(L, doc, i, side, u, w, z0, z1) {
   return doc.features.some(q => { if (q.host !== i.p.id || q.side !== side || q.kind !== 'opening') return false; const a = openingAt(L, q); return a && Math.abs(q.u - u) < (q.w + w) / 2 + 3 && a.z0 < z1 + 3 && a.z1 > z0 - 3; });

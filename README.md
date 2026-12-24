@@ -9,6 +9,13 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 
 `npm run build` makes a single file, `dist/index.html`, that works offline by double-clicking it.
 
+## Controls worth knowing
+
+- **Towers and houses**: Auto picks numbers that suit the size. Choose sets the totals to aim for, and the panel says so when they don't all fit.
+- **Variety**: how often unusual features turn up. 0 is plain and regular; above 5, walls differ in height and tower styles mix.
+- **Windows, doors, arrow slits, ladders**: click the wall where you want one, then press its button. Shift-click several parts to add to all of them.
+- **Sloped overhangs**: 45° undersides, so the battlements need no support beneath them.
+
 ## How it works
 
 A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) and features (doors, windows, ladders) attached to them. The generator writes that list, the editor changes it, and the solid is rebuilt from it every time with [Manifold](https://github.com/elalish/manifold).
@@ -17,7 +24,7 @@ A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) 
 |---|---|
 | `src/layout.js` | The parts list and its dimensions: where decks, walls and openings end up |
 | `src/solid.js` | Turns the list into one watertight solid |
-| `src/stone.js` | Carves the walls into stones and the roofs into shingles |
+| `src/stone.js` | Carves the walls into stones, sloped overhangs into corbel courses, and roofs into shingles |
 | `src/generate.js` | Random castles from a seed, in four layouts: compact, rambling, courtyard and grand |
 | `src/align.js` | Symmetry, matching, lining up, linked parts and drag guides |
 | `src/original.js` | The wooden castle as a parts list |
