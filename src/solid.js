@@ -30,6 +30,7 @@ export function makeBuilder(M3) {
 
   function shell(i, L) {                                           // solid outside, before anything is hollowed out
     const id = i.p.id, out = [], b = i.body, z0 = i.base ? i.base - .3 : 0;
+    if (i.p.kind === 'yard') return [tag(box(b, 0, i.z1), id, 'ground')];
     if (i.p.kind === 'tower') {
       out.push(tag(box(b, z0, i.deck), id, 'wall'), tag(box(i.top, i.zb, i.deck), id, 'wall'));
       if (L.slope && i.p.overhang > 0) {
@@ -82,6 +83,7 @@ export function makeBuilder(M3) {
   /** hollow rooms, the hatches between them, and the ladders built onto their walls */
   function rooms(i, L) {
     const id = i.p.id, air = [], wood = [], block = [], b = i.body, z0 = i.base ? i.base : -1;
+    if (i.p.kind === 'yard') return { air, wood, block };
     const room = (inset, lo, hi, posts) => {
       const r = grow(b, -inset), w = r.x1 - r.x0, d = r.y1 - r.y0; if (w < 3 || d < 3 || hi - lo < 3) return null;
       let m = box(r, lo, hi);

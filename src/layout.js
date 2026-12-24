@@ -3,6 +3,7 @@
 //
 // parts:    tower  {x,y,base,nx,ny,overhang,deck,hatch}          battlements on top; nx,ny = blocks per side
 //           house  {x,y,base,w,d,height,ridge,floor,hatch}       gabled roof; height = top of the ridge
+//           yard   {x,y,w,d,h}                                   thin courtyard floor that joins separate parts
 //           leanto {host,side,u,w,d,h}                           low sloped roof against another part
 // features: opening {host,side,u,z,w,h,arch}                     z above the host's base, or 'deck'
 //           ladder  {host,side,u}                                from the deck (or ground) below up to a tower's deck
@@ -49,6 +50,7 @@ export function layout(doc) {
       parts.set(p.id, { p, body, top: grow(body, RO), base: p.base || 0, eave, half, z1: eave + RO, crown: p.height });
     }
   }
+  for (const p of doc.parts) if (p.kind === 'yard') { const body = { x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.d }; parts.set(p.id, { p, body, top: body, base: 0, z1: p.h, crown: p.h }); }
   for (const p of doc.parts) if (p.kind === 'leanto') {
     const h = parts.get(p.host); if (!h) continue;
     const f = sideOf(h.body, p.side);
