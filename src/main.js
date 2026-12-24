@@ -7,38 +7,62 @@ import { W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, o
 import { generate, emptyDoc, newId, placeHouse, cornerTower, addOpening, addLadder, freeSpans, GATE, DOOR, DECKDOOR, WINDOW, SLIT } from './generate.js';
 import { original } from './original.js';
 import { rng } from './stone.js';
+import { symmetrize, halfOf, centerLine, twin, mirrorCopy, setTop as raise, match, syncLinks, alignTo, spread, snapTo, free, mid } from './align.js';
 import { place, stl, threeMf, p2s } from './export.js';
 
 const $ = id => document.getElementById(id), r1 = v => Math.round(v * 10) / 10, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
-const PLATE = 256, BRIM = 5;
+const PLATE = 256, BRIM = 5, G_PER_CM3 = 1.11, HOURS_PER_G = { stone: .12, smooth: .097 };   // from castles sliced for the P2S at 0.12 mm; good to about 20%
 
 // ---------- state ----------
-let doc, gen = { seed: 1, type: 'compact', size: 2, height: 3, towers: 2, houses: 1 }, sel = null, undo = [], redo = [], saved = '', last = null;
+let doc, gen = { seed: 1, type: 'compact', size: 2, height: 3, variety: 2, towers: 2, houses: 2, symmetric: false }, sel = null, also = [], side = { x: -1, y: -1 }, guides = [], undo = [], redo = [], saved = '', last = null;
+const chosen = () => [sel, ...also].map(find).filter(Boolean);
 const find = id => doc.parts.find(p => p.id === id) || doc.features.find(f => f.id === id), isPart = o => !!o && doc.parts.includes(o);
 try { const s = JSON.parse(localStorage.getItem('castle')); if (s?.doc?.parts) { doc = s.doc; gen = { ...gen, ...s.gen }; } } catch { /* start fresh */ }
 doc ??= original();
 
+/** keep linked parts equal and the two halves of a symmetric castle alike, copying from the side being worked on */
+function settle() {
+  const o = find(sel); if (isPart(o)) syncLinks(doc, o);
+  for (const axis of ['x', 'y']) if (doc.sym?.[axis] !== undefined) {
+    const c = doc.sym[axis], q = find(sel); if (q) side[axis] = halfOf(doc, q, axis, c) || side[axis];
+    const n = symmetrize(doc, axis, c, side[axis]), old = new Map([...doc.parts, ...doc.features].map(p => [p.id, p]));
+    const same = v => { const w = old.get(v.id); if (!w) return v; for (const k of Object.keys(w)) if (!(k in v)) delete w[k]; return Object.assign(w, v); };   // the panels hold on to these objects
+    doc.parts = n.parts.map(same); doc.features = n.features.map(same);
+  }
+  also = also.filter(find);
+}
+/** change a size without pushing a centered part off the line of symmetry */
+function resize(o, fn, was) {
+  const L = layout(doc), on = was ?? ['x', 'y'].filter(a => doc.sym?.[a] !== undefined && isPart(o) && free(o) && !halfOf(doc, o, a, doc.sym[a], L)); fn();
+  for (const a of on) o[a] = r1(o[a] + doc.sym[a] - mid(layout(doc).parts.get(o.id), a));
+}
 /** call after a finished change: records undo, saves, rebuilds */
-function commit() { const now = JSON.stringify(doc); if (now !== saved) { if (saved) undo.push(saved); if (undo.length > 200) undo.shift(); redo = []; saved = now; } store(); refresh(); }
+function commit() { settle(); const now = JSON.stringify(doc); if (now !== saved) { if (saved) undo.push(saved); if (undo.length > 200) undo.shift(); redo = []; saved = now; } store(); refresh(); }
 const store = () => { try { localStorage.setItem('castle', JSON.stringify({ doc, gen })); } catch { /* private window */ } };
-function step(from, to) { if (!from.length) return; to.push(saved); saved = from.pop(); doc = JSON.parse(saved); if (!find(sel)) sel = null; store(); refresh(); }
-function load(d) { doc = d; sel = null; commit(); frame(); }
+function step(from, to) { if (!from.length) return; to.push(saved); saved = from.pop(); doc = JSON.parse(saved); if (!find(sel)) sel = null; also = also.filter(find); store(); refresh(); }
+function load(d) { doc = d; sel = null; also = []; side = { x: -1, y: -1 }; commit(); frame(); }
 function refresh(panel = true) { rebuild(); drawSel(); if (panel) panels(); $('name').value = doc.name; $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; for (const b of $('finish').children) b.classList.toggle('on', b.dataset.v === doc.style.finish); }
 
 // ---------- building, off the main thread ----------
-const worker = new BuildWorker(), waiting = new Map(); let serial = 0, busy = false, next = false, dragging = null, stoneTimer = 0;
-worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); };
-worker.onerror = e => { $('status').textContent = 'The 3D engine could not start: ' + e.message; };
-const ask = opt => new Promise(done => { const id = ++serial; waiting.set(id, done); worker.postMessage({ id, doc: clone(doc), ...opt }); });
-async function rebuild() {                                         // only ever one build at a time; the newest wins
-  clearTimeout(stoneTimer); if (busy) { next = true; return; } busy = true;
-  let d; do { next = false; d = await ask({ stone: false }); } while (next);
-  busy = false; show(d); if (!dragging) stoneTimer = setTimeout(finish, doc.style.finish === 'stone' ? 60 : 250);
+let serial = 0, busy = false, next = false, dragging = null, finishTimer = 0, round = 0;
+function crew() {                                                  // a worker you can ask for builds, or stop
+  const waiting = new Map(); let w = null;
+  const start = () => { w = new BuildWorker(); w.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); }; w.onerror = e => { $('status').textContent = 'The 3D engine could not start: ' + e.message; }; };
+  start(); return {
+    ask: opt => new Promise(done => { const id = ++serial; waiting.set(id, done); w.postMessage({ id, doc: clone(doc), ...opt }); }),
+    stop() { if (!waiting.size) return; for (const done of waiting.values()) done({ stopped: true }); waiting.clear(); w.terminate(); start(); },
+    end() { w.terminate(); },
+  };
 }
-async function finish() {                                         // the full-quality version, with the print checks
-  if (busy) return; busy = true; const d = await ask({ stone: doc.style.finish === 'stone', check: true }); busy = false;
-  if (next) return rebuild(); show(d, true);
+const quick = crew(), careful = crew(), exporter = { ask: opt => { const c = crew(); return c.ask(opt).finally(() => setTimeout(() => c.end?.(), 0)); } };
+async function rebuild() {                                         // plain shape first, one at a time, the newest wins
+  clearTimeout(finishTimer); round++; careful.stop(); if (busy) { next = true; return; } busy = true;
+  let d; do { next = false; d = await quick.ask({ stone: false }); } while (next);
+  busy = false; show(d); if (!dragging) finishTimer = setTimeout(finish, 60);
+}
+async function finish() {                                          // then the full-quality version, with the print checks
+  const mine = round, d = await careful.ask({ stone: doc.style.finish === 'stone', check: true }); if (!d.stopped && mine === round && !dragging) show(d, true);
 }
 
 // ---------- 3D view ----------
@@ -93,8 +117,10 @@ function status(r, final) {
   if (Math.max(d[0], d[1]) + 2 * BRIM > PLATE || d[2] > PLATE) bad.push('Too big for the P2S plate');
   if (final && r.open) bad.push('Not watertight');
   for (const w of r.warnings) bad.push(w.text);
-  const ok = !bad.length && final ? '  ·  one watertight piece, fits the P2S' : '';
-  $('status').replaceChildren(`${d.map(v => v.toFixed(1)).join(' × ')} mm${ok}`, ...bad.map(t => el('div', { className: 'bad', textContent: t })));
+  const ok = !bad.length && final ? '  ·  one watertight piece, fits the P2S' : '', wait = !final && !dragging && doc.style.finish === 'stone' ? '  ·  carving the stones…' : '';
+  const g = r.volume / 1000 * k ** 3 * G_PER_CM3, h = g * HOURS_PER_G[doc.style.finish === 'stone' ? 'stone' : 'smooth'];
+  const cost = `  ·  roughly ${g < 995 ? Math.round(g) + ' g' : (g / 1000).toFixed(1) + ' kg'}, ${h < 10 ? h.toFixed(1) : Math.round(h)} hours`;
+  $('status').replaceChildren(`${d.map(v => v.toFixed(1)).join(' × ')} mm${ok}${cost}${wait}`, ...bad.map(t => el('div', { className: 'bad', textContent: t })));
 }
 function frame() {
   const L = layout(doc); if (!L.infos.length) return; const b = new THREE.Box3(); for (const i of L.infos) b.expandByPoint(new THREE.Vector3(i.top.x0, i.top.y0, 0)).expandByPoint(new THREE.Vector3(i.top.x1, i.top.y1, i.crown));
@@ -103,7 +129,7 @@ function frame() {
 }
 
 // ---------- selection, handles ----------
-const v3 = (x, y, z) => new THREE.Vector3(x, y, z), lineMat = new THREE.LineBasicMaterial({ color: '#e0561b', depthTest: false, transparent: true, opacity: .95 }), handleMat = new THREE.MeshBasicMaterial({ color: '#e0561b', depthTest: false, transparent: true }), ball = new THREE.SphereGeometry(1, 20, 14), tip = new THREE.ConeGeometry(1.1, 2.4, 20).rotateX(Math.PI / 2);
+const v3 = (x, y, z) => new THREE.Vector3(x, y, z), alsoMat = new THREE.LineBasicMaterial({ color: '#2f7fb8', depthTest: false, transparent: true }), guideMat = new THREE.LineBasicMaterial({ color: '#d81b7a', depthTest: false, transparent: true }), symMat = new THREE.LineDashedMaterial({ color: '#2f7fb8', dashSize: 4, gapSize: 3, depthTest: false, transparent: true, opacity: .7 }), lineMat = new THREE.LineBasicMaterial({ color: '#e0561b', depthTest: false, transparent: true, opacity: .95 }), handleMat = new THREE.MeshBasicMaterial({ color: '#e0561b', depthTest: false, transparent: true }), ball = new THREE.SphereGeometry(1, 20, 14), tip = new THREE.ConeGeometry(1.1, 2.4, 20).rotateX(Math.PI / 2);
 const boxOf = (r, z0, z1) => new THREE.Box3(v3(r.x0, r.y0, z0), v3(r.x1, r.y1, z1));
 function featureBox(L, o) {
   if (o.kind === 'opening') { const a = openingAt(L, o); return a && boxOf(sideRect(a.f, a.u0, a.u1, -.3, .4), a.z0, a.z1); }
@@ -111,18 +137,23 @@ function featureBox(L, o) {
 }
 function drawSel() {
   for (const m of [...marks.children]) { marks.remove(m); if (m.isLineSegments) m.geometry.dispose(); }
-  const o = find(sel); if (o) {
-    const L = layout(doc), add = b => { const g = new THREE.BoxGeometry(...b.getSize(v3()).toArray()), m = new THREE.LineSegments(new THREE.EdgesGeometry(g), lineMat); g.dispose(); b.getCenter(m.position); m.renderOrder = 5; marks.add(m); };
+  const o = find(sel), all = layout(doc), xs = all.infos.flatMap(i => [i.top.x0, i.top.x1]), ys = all.infos.flatMap(i => [i.top.y0, i.top.y1]);
+  const rule = (axis, v, mat, z = .3) => { if (!xs.length) return; const a = Math.min(...(axis === 'x' ? ys : xs)) - 14, b = Math.max(...(axis === 'x' ? ys : xs)) + 14, g = new THREE.BufferGeometry().setFromPoints(axis === 'x' ? [v3(v, a, z), v3(v, b, z)] : [v3(a, v, z), v3(b, v, z)]), m = new THREE.LineSegments(g, mat); m.computeLineDistances(); m.renderOrder = 4; marks.add(m); };
+  for (const a of ['x', 'y']) if (doc.sym?.[a] !== undefined) rule(a, doc.sym[a], symMat);
+  if (dragging) for (const g of guides) rule(g.axis, g.v, guideMat);
+  for (const id of also) { const q = find(id), i = q && all.parts.get(id), b = i ? boxOf(i.top, i.base, i.crown) : q && featureBox(all, q); if (!b) continue; const g = new THREE.BoxGeometry(...b.getSize(v3()).toArray()), m = new THREE.LineSegments(new THREE.EdgesGeometry(g), alsoMat); b.getCenter(m.position); m.renderOrder = 5; marks.add(m); }
+  if (o) {
+    const L = all, add = b => { const g = new THREE.BoxGeometry(...b.getSize(v3()).toArray()), m = new THREE.LineSegments(new THREE.EdgesGeometry(g), lineMat); g.dispose(); b.getCenter(m.position); m.renderOrder = 5; marks.add(m); };
     if (isPart(o)) {
       const i = L.parts.get(o.id); if (i) {
         add(boxOf(i.body, i.base, i.p.kind === 'tower' ? i.zb : i.z1)); if (i.p.kind === 'tower') add(boxOf(i.top, i.zb, i.crown)); else if (i.p.kind === 'house') add(boxOf(i.top, i.eave - 1, i.crown));
         const cx = (i.body.x0 + i.body.x1) / 2, cy = (i.body.y0 + i.body.y1) / 2, knob = (kind, x, y, z, up) => { const m = new THREE.Mesh(up ? tip : ball, handleMat); m.position.set(x, y, z); m.userData = { handle: kind }; m.renderOrder = 6; marks.add(m); };
-        if (o.kind !== 'yard') knob('up', cx, cy, i.crown + 4, true); const z = i.base + (i.z1 - i.base) * .5;
-        for (const s of o.kind === 'leanto' ? [o.side] : SIDES) { const f = sideOf(i.body, s), q = sideRect(f, 0, 0, 1.5, 1.5); knob(s, q.x0, q.y0, z); }
+        if (!also.length && o.kind !== 'yard') knob('up', cx, cy, i.crown + 4, true); const z = i.base + (i.z1 - i.base) * .5;
+        for (const s of also.length ? [] : o.kind === 'leanto' ? [o.side] : SIDES) { const f = sideOf(i.body, s), q = sideRect(f, 0, 0, 1.5, 1.5); knob(s, q.x0, q.y0, z); }
       }
     } else { const b = featureBox(L, o); if (b) add(b); }
   }
-  $('hint').textContent = !o ? 'Click a part to select it. Drag to turn the view, right-drag to pan, scroll to zoom.' : isPart(o) ? 'Drag it to move, or pull the orange handles to resize.' : 'Drag it along the wall, or onto another wall.'; draw();
+  $('hint').textContent = also.length ? 'Drag to move them together. Blue parts line up with or match the orange one. Shift-click adds or removes.' : !o ? 'Click a part to select it, shift-click for more. Drag to turn the view, right-drag to pan, scroll to zoom.' : dragging?.level ? dragging.level : isPart(o) ? 'Drag it to move, or pull the orange handles to resize.' : 'Drag it along the wall, or onto another wall.'; draw();
 }
 function scaleHandles() { for (const m of marks.children) if (m.userData.handle) m.scale.setScalar(cam.position.distanceTo(m.position) * .0085); }
 
@@ -138,36 +169,35 @@ function down(e) {
   if (e.button !== 0) return; canvas.focus?.(); document.activeElement?.blur?.(); press = { x: e.clientX, y: e.clientY };
   aim(e); const knob = caster.intersectObjects(marks.children.filter(m => m.userData.handle), false)[0], o = find(sel);
   if (knob && o) begin(e, { mode: 'handle', which: knob.object.userData.handle, at: knob.object.position.clone() });
-  else { const h = pick(e); press.id = h?.id ?? null; if (h && h.id === sel && o && (isPart(o) || o.kind)) begin(e, { mode: isPart(o) ? 'move' : 'slide', at: h.p }); }
+  else { const h = pick(e); press.id = h?.id ?? null; if (h && (h.id === sel || also.includes(h.id)) && o && !e.shiftKey) begin(e, { mode: isPart(o) ? 'move' : 'slide', at: h.p }); }
 }
-function begin(e, d) { orbit.enabled = false; canvas.setPointerCapture(e.pointerId); dragging = { ...d, start: clone(find(sel)), doc: clone(doc), moved: false, info: layout(doc).parts.get(sel) }; }
+function begin(e, d) { orbit.enabled = false; canvas.setPointerCapture(e.pointerId); dragging = { ...d, start: clone(find(sel)), doc: clone(doc), moved: false, info: layout(doc).parts.get(sel), rest: also.map(find).filter(q => q && q.x !== undefined).map(clone), centered: isPart(find(sel)) && free(find(sel)) ? ['x', 'y'].filter(a => doc.sym?.[a] !== undefined && !halfOf(doc, find(sel), a, doc.sym[a])) : [] }; guides = []; }
 canvas.addEventListener('pointermove', e => {
   if (!dragging) return; if (!dragging.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4) return; dragging.moved = true;
-  const o = find(sel), ray = aim(e); if (dragging.mode === 'move') movePart(o, ray, e.altKey); else if (dragging.mode === 'slide') slide(o, ray); else pull(o, ray);
-  refresh();
+  const o = find(sel), ray = aim(e); guides = []; if (dragging.mode === 'move') movePart(o, ray, e.altKey); else if (dragging.mode === 'slide') slide(o, ray); else resize(o, () => pull(o, ray), dragging.centered);
+  settle(); refresh();
 });
 function up(e) {
   const d = dragging; dragging = null; orbit.enabled = true;
-  if (d?.moved) { commit(); return; }
-  if (press && e.type === 'pointerup' && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4 && d?.mode !== 'handle') select(press.id); press = null;
+  guides = []; if (d?.moved) { commit(); return; }
+  if (press && e.type === 'pointerup' && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4 && d?.mode !== 'handle') select(press.id, e.shiftKey); press = null;
 }
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-function select(id) { sel = find(id) ? id : null; drawSel(); panels(); }
-
-/** nudge a part so its walls land on nearby battlement edges or line up with nearby walls */
-function snap(part, axis) {
-  const L = layout(doc), i = L.parts.get(part.id), lo = axis ? 'y0' : 'x0', hi = axis ? 'y1' : 'x1'; let best = null;
-  for (const j of L.infos) {
-    if (j === i || j.host === i || !hits(grow(i.top, 8), j.top)) continue; const c = [j.body[lo], j.body[hi]];
-    if (j.p.kind === 'tower') for (let v = j.top[lo]; v < j.top[hi]; v += P) c.push(v, v + W);
-    for (const v of c) for (const m of [i.body[lo], i.body[hi]]) if (Math.abs(v - m) < 1.6 && (best === null || Math.abs(v - m) < Math.abs(best))) best = v - m;
-  }
-  const k = axis ? 'y' : 'x'; part[k] = r1(best === null ? Math.round(part[k] * 2) / 2 : part[k] + best);
+/** the last one picked is the orange one that the others line up with */
+function select(id, more) {
+  const o = find(id);
+  if (more) { if (!o) return; if (sel === id) sel = also.pop() ?? null; else if (also.includes(id)) also = also.filter(q => q !== id); else { if (sel) also.push(sel); sel = id; } }
+  else { sel = o ? id : null; also = []; }
+  drawSel(); panels();
 }
+
+/** nudge a part onto nearby battlement edges, or in line with the edges and middles of other parts */
+function snap(part, axis) { const b = snapTo(doc, part, axis, doc.sym?.[axis] !== undefined ? [doc.sym[axis]] : []); part[axis] = r1(b ? part[axis] + b.shift : Math.round(part[axis] * 2) / 2); if (b?.line != null) guides.push({ axis, v: b.line }); }
 function movePart(o, ray, free) {
   const q = ray.intersectPlane(new THREE.Plane(v3(0, 0, 1), -dragging.at.z), v3()); if (!q || q.distanceTo(dragging.at) > 600) return; const s = dragging.start;
   if (o.kind === 'leanto') { const ax = dragging.info.f.ax; o.u = r1(s.u + (ax ? q.x - dragging.at.x : q.y - dragging.at.y)); limit(o); return; }
-  o.x = s.x + q.x - dragging.at.x; o.y = s.y + q.y - dragging.at.y; if (free) { o.x = r1(o.x); o.y = r1(o.y); } else { snap(o, 0); snap(o, 1); }
+  o.x = s.x + q.x - dragging.at.x; o.y = s.y + q.y - dragging.at.y; if (free) { o.x = r1(o.x); o.y = r1(o.y); } else { snap(o, 'x'); snap(o, 'y'); }
+  for (const r of dragging.rest) { const q = find(r.id); if (q) { q.x = r1(r.x + o.x - s.x); q.y = r1(r.y + o.y - s.y); } }
 }
 function slide(o, ray) {                                           // find the wall under the pointer
   const L = layout(doc); let best = null;
@@ -191,19 +221,18 @@ function pull(o, ray) {
   const w = dragging.which, at = dragging.at, s = dragging.start, i = dragging.info, dir = w === 'up' ? v3(0, 0, 1) : w === 'E' ? v3(1, 0, 0) : w === 'W' ? v3(-1, 0, 0) : w === 'N' ? v3(0, 1, 0) : v3(0, -1, 0);
   const a = dir, b = ray.direction, r = at.clone().sub(ray.origin), ab = a.dot(b), den = 1 - ab * ab; if (den < 1e-3) return;
   const t = (ab * b.dot(r) - a.dot(r)) / den;                      // how far along the handle's line the pointer is
-  if (w === 'up') { if (o.kind === 'tower') setTop(o, Math.round(s.deck + t)); else if (o.kind === 'house') o.height = Math.round(s.height + t); else o.h = Math.round(s.h + t); }
+  if (w === 'up') { const k = o.kind === 'tower' ? 'deck' : 'height', level = doc.parts.find(q => q !== o && q.kind === o.kind && Math.abs(q[k] - s[k] - t) < 1.3 && !q.id.startsWith(o.id.replace(/[~^]/g, '') + '~')); if (o.kind !== 'leanto') clearTimeout(noteTimer), dragging.level = level ? `Same height as ${level.name}` : ''; if (o.kind === 'tower') setTop(o, level ? level.deck : Math.round(s.deck + t)); else if (o.kind === 'house') o.height = level ? level.height : Math.round(s.height + t); else o.h = Math.round(s.h + t); }
   else if (o.kind === 'leanto') o.d = r1(Math.round((s.d + t) * 2) / 2);
   else if (o.kind === 'tower') { const k = w === 'E' || w === 'W' ? 'nx' : 'ny'; o[k] = clamp(s[k] + Math.round(t / P), 3, 36); if (w === 'W') o.x = r1(s.x - (o.nx - s.nx) * P); if (w === 'S') o.y = r1(s.y - (o.ny - s.ny) * P); }
   else { const k = w === 'E' || w === 'W' ? 'w' : 'd'; o[k] = r1(Math.max(8, Math.round((s[k] + t) * 2) / 2)); if (w === 'W') o.x = r1(s.x - (o.w - s.w)); if (w === 'S') o.y = r1(s.y - (o.d - s.d)); }
   limit(o);
 }
-/** change a tower's height and take whatever stands on it along */
-function setTop(o, deck) { const was = o.deck; o.deck = clamp(deck, layout(doc).parts.get(o.id).base + 8, 240); for (const q of doc.parts) if (q.base === o.id) { if (q.kind === 'tower') setTop(q, r1(q.deck + o.deck - was)); else q.height = r1(q.height + o.deck - was); } }
+const setTop = (o, deck) => raise(doc, o, deck);
 /** keep sizes buildable */
 function limit(o) {
   const L = layout(doc);
   if (o.kind === 'tower') { o.nx = clamp(Math.round(o.nx), 3, 36); o.ny = clamp(Math.round(o.ny), 3, 36); o.overhang = clamp(o.overhang, 0, Math.min(6, (topLen(Math.min(o.nx, o.ny)) - 6) / 2)); }
-  else if (o.kind === 'house') { o.w = clamp(o.w, 8, 120); o.d = clamp(o.d, 8, 120); o.height = clamp(o.height, L.parts.get(o.id).base + (o.ridge === 'x' ? o.d : o.w) / 2 + 12, 245); }
+  else if (o.kind === 'house') { o.w = clamp(o.w, 8, 120); o.d = clamp(o.d, 8, 120); o.height = clamp(o.height, L.parts.get(o.id).base + (o.ridge === 'peak' ? Math.min(o.w, o.d) : o.ridge === 'x' ? o.d : o.w) / 2 + 12, 245); }
   else if (o.kind === 'yard') { o.w = clamp(o.w, 8, 246); o.d = clamp(o.d, 8, 246); o.h = clamp(o.h, .8, 6); }
   else if (o.kind === 'leanto') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 6, len)); o.u = r1(clamp(o.u, -(len - o.w) / 2, (len - o.w) / 2)); o.d = clamp(o.d, 4, 30); o.h = r1(clamp(o.h, o.d * .64 + 6, h.z1 - h.base - 3)); }
   else if (o.kind === 'opening') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 1, Math.max(1, len - 5.6))); const m = Math.max(0, (len - o.w) / 2 - 2.8); o.u = r1(clamp(o.u, -m, m)); const top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.h = r1(clamp(o.h, 1, top - 2)); if (o.z !== 'deck') o.z = r1(clamp(o.z, 0, Math.max(0, top - o.h - 1.5))); }
@@ -228,16 +257,16 @@ function add(what) {
   const K = { gate: GATE, door: DOOR, deckdoor: DECKDOOR, window: WINDOW, slit: SLIT }[what];
   if (K) { const h = hostFor(open); if (!h) return; for (const s of facing()) if ((o = addOpening(doc, h, s, { ...K }))) break; if (!o && K.z === 'deck') return note('There is no deck next to that part for a door to open onto.'); if (!o) { o = { id: newId(doc), kind: 'opening', host: h.id, side: facing()[0], ...K, u: 0 }; doc.features.push(o); } }
   if (what === 'ladder') { const h = hostFor(isT); if (h) o = addLadder(doc, h, R, { sides: facing() }) || addLadder(doc, h, R, { ground: true, sides: facing() }); if (!o) return note('There is no clear spot for a ladder on that tower.'); }
-  if (o) { sel = o.id; limit(o); commit(); }
+  if (o) { sel = o.id; also = []; limit(o); commit(); }
 }
 let noteTimer; function note(t) { $('hint').textContent = t; clearTimeout(noteTimer); noteTimer = setTimeout(drawSel, 4000); }
 function remove() {
-  const o = find(sel); if (!o) return; const gone = new Set([o.id]); for (let k = 0; k < 3; k++) for (const p of doc.parts) if (gone.has(p.host)) gone.add(p.id);
+  const all = chosen(); if (!all.length) return; const gone = new Set(all.map(o => o.id)); for (const a of ['x', 'y']) if (doc.sym?.[a] !== undefined) for (const id of [...gone]) gone.add(twin(id, a)); for (let k = 0; k < 3; k++) for (const p of doc.parts) if (gone.has(p.host)) gone.add(p.id);
   for (const p of doc.parts) if (gone.has(p.base)) p.base = 0;
-  doc.parts = doc.parts.filter(p => !gone.has(p.id)); doc.features = doc.features.filter(f => !gone.has(f.id) && !gone.has(f.host)); sel = null; commit();
+  doc.parts = doc.parts.filter(p => !gone.has(p.id)); doc.features = doc.features.filter(f => !gone.has(f.id) && !gone.has(f.host)); sel = null; also = []; commit();
 }
 function copy() {
-  const o = find(sel); if (!o) return; const ids = new Map(), dup = q => { const c = { ...clone(q), id: newId(doc) }; ids.set(q.id, c.id); (isPart(q) ? doc.parts : doc.features).push(c); return c; }, c = dup(o);
+  const o = find(sel); if (!o) return; const ids = new Map(), dup = q => { const c = { ...clone(q), id: newId(doc) }; ids.set(q.id, c.id); delete c.link; (isPart(q) ? doc.parts : doc.features).push(c); return c; }, c = dup(o);
   if (isPart(o)) { if (o.kind === 'leanto') c.u += 4; else { const L = layout(doc).parts.get(o.id); c.x = r1(c.x + L.top.x1 - L.top.x0 + 3); } for (const p of doc.parts.filter(p => p.host === o.id)) dup(p).host = c.id; for (const f of doc.features.filter(f => ids.has(f.host))) dup(f).host = ids.get(f.host); } else { c.u += c.w ? c.w + 4 : P; limit(c); }
   sel = c.id; commit();
 }
@@ -258,35 +287,68 @@ const seg = (v, opts, set) => { const d = el('div', { className: 'seg group' });
 function runGen() { const g = generate(gen, { finish: doc.style.finish, slope: doc.style.slope, scale: doc.style.scale }); load(g); }
 function leftPanel() {
   const live = (k, label, min, max) => { const s = slider(label, gen[k], min, max, 1, v => { gen[k] = clamp(Math.round(v), k === 'seed' ? 0 : min, k === 'seed' ? 1e9 : max); }); for (const i of s.querySelectorAll('input')) { const f = i.onchange; i.onchange = () => { if (i.type === 'number' && i.value !== '') gen[k] = clamp(Math.round(+i.value), min, max); runGen(); }; void f; } return s; };
+  const genSym = check('Symmetric', !!gen.symmetric, () => {}); genSym.querySelector('input').onchange = e => { gen.symmetric = e.target.checked; runGen(); };
   const seed = el('input', { type: 'number', value: gen.seed, id: 'seed', min: 0 }); seed.onchange = () => { gen.seed = Math.abs(Math.round(+seed.value)) || 1; runGen(); };
   $('left').replaceChildren(
-    el('h2', { textContent: 'Generate' }), seg(gen.type, [['compact', 'Compact'], ['courtyard', 'Courtyard']], k => { gen.type = k; runGen(); }),
-    live('size', 'Size', 1, 5), live('height', 'Height', 1, 5), ...(gen.type === 'compact' ? [live('towers', 'Towers', 0, 4)] : []), live('houses', 'Houses', 0, 4), row('Seed', seed, 'seed'),
+    el('h2', { textContent: 'Generate' }), el('div', { className: 'grid' }, ...[['compact', 'Compact'], ['rambling', 'Rambling'], ['courtyard', 'Courtyard'], ['grand', 'Grand']].map(([k, t]) => btn(t, () => { gen.type = k; runGen(); }, { className: gen.type === k ? 'on' : '' }))),
+    live('size', 'Size', 1, 5), live('height', 'Height', 1, 5), live('variety', 'Variety', 0, 5), ...(gen.type === 'compact' || gen.type === 'rambling' ? [live('towers', 'Towers', 0, 4)] : []), live('houses', 'Houses', 0, 8), genSym, row('Seed', seed, 'seed'),
     btn('New castle', () => { gen.seed = 1 + Math.floor(Math.random() * 99999); runGen(); }, { className: 'main wide' }),
-    btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: Math.random() < .5 ? 'compact' : 'courtyard', size: r(1, 5), height: r(1, 5), towers: r(1, 4), houses: r(0, 3) }; runGen(); }, { className: 'wide' }),
+    btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 5), height: r(1, 5), variety: r(1, 5), towers: r(1, 4), houses: r(1, 7), symmetric: Math.random() < .3 }; runGen(); }, { className: 'wide' }),
     btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
     el('h2', { textContent: 'Add' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['block', 'Block'], ['wall', 'Wall'], ['house', 'House'], ['leanto', 'Lean-to'], ['yard', 'Yard floor'], ['gate', 'Gate'], ['door', 'Door'], ['deckdoor', 'Deck door'], ['window', 'Window'], ['slit', 'Arrow slit'], ['ladder', 'Ladder']].map(([k, t]) => btn(t, () => add(k)))),
     el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you.' }));
 }
 const SIDE_NAMES = [['N', 'North'], ['E', 'East'], ['S', 'South'], ['W', 'West']];
 function inspector(o) {
-  const set = k => v => { o[k] = v; limit(o); refresh(false); }, L = layout(doc), i = L.parts.get(o.id), out = [];
+  const set = k => v => { resize(o, () => { o[k] = v; limit(o); }); settle(); refresh(false); }, L = layout(doc), i = L.parts.get(o.id), out = [];
   const nm = el('input', { type: 'text', value: o.name || '', id: 'pname' }); nm.onchange = () => { o.name = nm.value; commit(); }; out.push(row('Name', nm, 'pname'));
   const hatch = () => choose('Hatch and inside ladder', o.hatch || '', [['', 'None'], ...SIDE_NAMES], v => { o.hatch = v || null; });
   const stands = () => choose('Stands on', String(o.base || ''), [['', 'Ground'], ...doc.parts.filter(p => p.kind === 'tower' && p.id !== o.id && p.base !== o.id).map(p => [p.id, p.name + ' deck'])], v => { const was = i.base; o.base = v || 0; const d = layout(doc).parts.get(o.id).base - was; if (o.kind === 'tower') setTop(o, r1(o.deck + d)); else o.height = r1(o.height + d); });
-  if (o.kind === 'tower') out.push(slider('Blocks east', o.nx, 3, 24, 1, set('nx')), slider('Blocks north', o.ny, 3, 24, 1, set('ny')), slider('Deck height', o.deck, 10, 130, 1, v => { setTop(o, v); refresh(false); }), slider('Overhang', o.overhang, 0, 6, .2, set('overhang')), stands(), hatch());
-  if (o.kind === 'house') out.push(slider('Width', o.w, 8, 60, .5, set('w')), slider('Depth', o.d, 8, 60, .5, set('d')), slider('Height', o.height, 20, 140, 1, set('height')), choose('Roof ridge', o.ridge, [['x', 'East to west'], ['y', 'North to south']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), stands(), hatch());
+  if (o.kind === 'tower') out.push(slider('Blocks east', o.nx, 3, 24, 1, set('nx')), slider('Blocks north', o.ny, 3, 24, 1, set('ny')), slider('Deck height', o.deck, 10, 130, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Overhang', o.overhang, 0, 6, .2, set('overhang')), stands(), hatch());
+  if (o.kind === 'house') out.push(slider('Width', o.w, 8, 60, .5, set('w')), slider('Depth', o.d, 8, 60, .5, set('d')), slider('Height', o.height, 20, 140, 1, set('height')), choose('Roof ridge', o.ridge, [['x', 'East to west'], ['y', 'North to south'], ['peak', 'Pointed']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), stands(), hatch());
   if (o.kind === 'leanto') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -30, 30, .5, set('u')), slider('Width', o.w, 6, 60, .5, set('w')), slider('Depth', o.d, 4, 24, .2, set('d')), slider('Height', o.h, 10, 60, .5, set('h')));
   if (o.kind === 'yard') out.push(slider('Width', o.w, 8, 240, .5, set('w')), slider('Depth', o.d, 8, 240, .5, set('d')), slider('Thickness', o.h, .8, 6, .2, set('h')));
   if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), check('Arched', !!o.arch, v => { o.arch = v; })); }
-  if (o.kind === 'ladder') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; o.u = 0; }), slider('Position', o.u, -40, 40, .5, v => { const h = find(o.host), n = o.side === 'N' || o.side === 'S' ? h.nx : h.ny, m = (n - 1) / 2 * P - 3; o.u = r1(clamp(v, -m, m)); refresh(false); }));
-  out.push(el('div', { className: 'grid', style: 'margin-top:10px' }, btn('Duplicate', copy), btn('Delete', remove))); return out;
+  if (o.kind === 'ladder') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; o.u = 0; }), slider('Position', o.u, -40, 40, .5, v => { const h = find(o.host), n = o.side === 'N' || o.side === 'S' ? h.nx : h.ny, m = (n - 1) / 2 * P - 3; o.u = r1(clamp(v, -m, m)); settle(); refresh(false); }));
+  out.push(el('div', { className: 'grid', style: 'margin-top:10px' }, btn('Duplicate', copy), btn('Delete', remove), ...(isPart(o) && free(o) ? [btn('Mirror E–W', () => mirror('x')), btn('Mirror N–S', () => mirror('y'))] : [])));
+  const like = [...doc.parts, ...doc.features].filter(q => q !== o && q.kind === o.kind && q.name === o.name); if (like.length) out.push(btn(`Select all ${like.length + 1} named ${o.name}`, () => { also = like.map(q => q.id); drawSel(); panels(); }, { className: 'wide' }));
+  const tied = o.link ? doc.parts.filter(q => q.link === o.link && q !== o).length : 0; if (tied) out.push(el('p', { className: 'dim', textContent: `Linked: size and height follow ${tied} other part${tied > 1 ? 's' : ''}.` }), btn('Unlink this one', () => { delete o.link; commit(); }, { className: 'wide' }));
+  return out;
+}
+function mirror(axis) {
+  const ids = chosen().filter(o => isPart(o) && free(o)).map(o => o.id), rest = { ...doc, parts: doc.parts.filter(p => !ids.includes(p.id) && !ids.includes(p.host)) }, c = doc.sym?.[axis] ?? centerLine(rest.parts.length ? rest : doc, axis);
+  if (ids.some(id => Math.abs(mid(layout(doc).parts.get(id), axis) - c) < 1)) return note('That part is already in the middle, so its mirror image would land on itself.');
+  const made = mirrorCopy(doc, ids, axis, c, newId); sel = made.at(-1); also = made.slice(0, -1); commit();
+}
+/** tools for several parts at once; everything follows the orange one */
+function groupPanel() {
+  const key = find(sel), all = chosen(), others = all.filter(o => o !== key), parts = all.every(isPart), wins = all.every(o => o.kind === 'opening'), out = [el('p', { className: 'dim', textContent: `Others follow ${key.name || 'the orange one'}. Shift-click another to change which.` })];
+  const act = (t, f, title) => btn(t, () => { f(); for (const o of chosen()) limit(o); commit(); }, { title }), trio = (label, b) => row(label, el('div', { className: 'group seg' }, ...b));
+  if (parts) {
+    const al = (axis, how) => () => alignTo(doc, key, others, axis, how);
+    out.push(trio('Line up', [act('West', al('x', -1), 'Line up the west walls'), act('Mid', al('x', 0), 'Line up the middles, east to west'), act('East', al('x', 1), 'Line up the east walls')]), trio('', [act('South', al('y', -1), 'Line up the south walls'), act('Mid', al('y', 0), 'Line up the middles, north to south'), act('North', al('y', 1), 'Line up the north walls')]));
+    if (all.filter(free).length > 2) out.push(trio('Even gaps', [act('E–W', () => spread(doc, all, 'x')), act('N–S', () => spread(doc, all, 'y'))]));
+    out.push(trio('Match', [act('Size', () => match(doc, key, others, 'size')), act('Height', () => match(doc, key, others, 'height')), act('Windows', () => match(doc, key, others, 'openings'), 'Copy its doors, windows and arrow slits')]));
+    const g = all.filter(o => o.kind === key.kind && free(o)), tied = g.length > 1 && g.every(o => o.link && o.link === key.link);
+    if (g.length > 1) out.push(tied ? btn('Unlink', () => { for (const o of g) delete o.link; commit(); }, { className: 'wide' }) : btn('Link sizes and heights', () => { let n = 1; while (doc.parts.some(p => p.link === 'g' + n)) n++; for (const o of g) o.link = 'g' + n; commit(); }, { className: 'wide', title: 'From now on, resizing one resizes them all' }));
+    out.push(el('div', { className: 'grid', style: 'margin-top:8px' }, btn('Mirror E–W', () => mirror('x')), btn('Mirror N–S', () => mirror('y'))));
+  } else if (wins) {
+    out.push(trio('Match', [act('Size', () => match(doc, key, others, 'size')), act('Height up', () => match(doc, key, others, 'height'))]));
+    if (all.length > 2 && all.every(o => o.host === key.host && o.side === key.side)) out.push(trio('Even gaps', [act('Along the wall', () => spread(doc, all))]));
+  } else out.push(el('p', { className: 'dim', textContent: 'Pick only parts, or only doors and windows, to line them up or match them.' }));
+  out.push(btn(`Delete all ${all.length}`, remove, { className: 'wide' })); return out;
+}
+function symPanel() {
+  const v = ['x', 'y'].filter(a => doc.sym?.[a] !== undefined).join('');
+  return [el('h2', { textContent: 'Symmetry' }), choose('Keep alike', v, [['', 'Off'], ['x', 'East and west'], ['y', 'North and south'], ['xy', 'Both']], k => {
+    const was = doc.sym || {}; doc.sym = {}; side = { x: -1, y: -1 }; for (const a of k) doc.sym[a] = was[a] ?? centerLine(doc, a); if (!k) delete doc.sym;
+  }), el('p', { className: 'dim', textContent: v ? 'Edits are copied to the other side of the dashed line.' : 'Turning this on copies the selected part\u2019s side over the other. With nothing selected, west and south are copied.' })];
 }
 function rightPanel() {
   const o = find(sel), list = el('div', { className: 'list' }); let n = 0;
-  for (const p of doc.parts) { list.append(btn(p.name || p.kind, () => select(p.id), { className: p.id === sel ? 'on' : '' })); for (const f of doc.features) if (f.host === p.id) { n++; list.append(btn(`${f.name || f.kind}, ${f.side}`, () => select(f.id), { className: 'kid' + (f.id === sel ? ' on' : '') })); } } void n;
-  $('right').replaceChildren(...(o ? [el('h2', { textContent: 'Selected' }), ...inspector(o)] : []), el('h2', { textContent: 'Print' }),
-    slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last); }), check('Sloped overhangs', doc.style.slope, v => { doc.style.slope = v; }), el('p', { className: 'dim', textContent: 'Sloped overhangs need less support under the battlements.' }),
+  for (const p of doc.parts) { list.append(btn(p.name || p.kind, e => select(p.id, e.shiftKey), { className: p.id === sel ? 'on' : also.includes(p.id) ? 'too' : '' })); for (const f of doc.features) if (f.host === p.id) { n++; list.append(btn(`${f.name || f.kind}, ${f.side}`, e => select(f.id, e.shiftKey), { className: 'kid' + (f.id === sel ? ' on' : also.includes(f.id) ? ' too' : '') })); } } void n;
+  $('right').replaceChildren(...(also.length ? [el('h2', { textContent: `${also.length + 1} selected` }), ...groupPanel()] : o ? [el('h2', { textContent: 'Selected' }), ...inspector(o)] : []), ...symPanel(), el('h2', { textContent: 'Print' }),
+    slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }), check('Sloped overhangs', doc.style.slope, v => { doc.style.slope = v; }), el('p', { className: 'dim', textContent: 'Sloped overhangs need less support under the battlements.' }),
     ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : []), el('h2', { textContent: 'Parts' }), list);
 }
 function panels() { if (dragging) { return; } leftPanel(); rightPanel(); }
@@ -295,7 +357,7 @@ function panels() { if (dragging) { return; } leftPanel(); rightPanel(); }
 function give(data, name, type = 'application/octet-stream') { const a = el('a', { href: URL.createObjectURL(new Blob([data], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
 const fileName = () => (doc.name || 'castle').trim().replace(/[^\w-]+/g, '-').toLowerCase() || 'castle';
 async function output(kind) {
-  const { r, error } = await ask({ stone: doc.style.finish === 'stone', check: true }); if (error || !r) return note(error || 'There is nothing to export yet.');
+  const { r, error } = await exporter.ask({ stone: doc.style.finish === 'stone', check: true }); if (error || !r) return note(error || 'There is nothing to export yet.');
   if (r.open || r.pieces > 1) { if (!confirm(r.open ? 'This castle is not watertight, so it may not slice correctly. Export anyway?' : `This castle is in ${r.pieces} separate pieces. Export anyway?`)) return; }
   const q = place(r, doc.style.scale), n = `${fileName()}-${doc.style.finish}-${doc.style.scale}`;
   if (kind === 'stl') give(stl(q.castle), n + '.stl'); if (kind === '3mf') give(threeMf(q.castle), n + '.3mf'); if (kind === 'p2s') give(p2s(q, doc.name, { settings, model }), n + '-P2S.3mf');
@@ -309,7 +371,7 @@ addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=range]):not([type=checkbox]),select')) return; const m = e.metaKey || e.ctrlKey, o = find(sel);
   if (m && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? step(redo, undo) : step(undo, redo); } else if (m && e.key.toLowerCase() === 'd') { e.preventDefault(); copy(); } else if (m) return;
   else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); } else if (e.key === 'Escape') select(null);
-  else if (e.key.startsWith('Arrow') && o && !e.target.matches('input')) { e.preventDefault(); const d = e.shiftKey ? 5 : .5, x = { ArrowLeft: -d, ArrowRight: d }[e.key] || 0, y = { ArrowDown: -d, ArrowUp: d }[e.key] || 0; if ('x' in o) { o.x = r1(o.x + x); o.y = r1(o.y + y); } else { o.u = r1(o.u + x); if (typeof o.z === 'number') o.z = r1(o.z + y); limit(o); } commit(); }
+  else if (e.key.startsWith('Arrow') && o && !e.target.matches('input')) { e.preventDefault(); const d = e.shiftKey ? 5 : .5, x = { ArrowLeft: -d, ArrowRight: d }[e.key] || 0, y = { ArrowDown: -d, ArrowUp: d }[e.key] || 0; if ('x' in o) { for (const q of chosen()) if ('x' in q) { q.x = r1(q.x + x); q.y = r1(q.y + y); } } else { o.u = r1(o.u + x); if (typeof o.z === 'number') o.z = r1(o.z + y); limit(o); } commit(); }
 });
-window.castleMaker = { get doc() { return doc; }, get last() { return last; }, get sel() { return sel; }, project: (x, y, z) => { const v = v3(x, y, z).project(cam), b = canvas.getBoundingClientRect(); return [b.left + (v.x + 1) / 2 * b.width, b.top + (1 - v.y) / 2 * b.height]; } };
+window.castleMaker = { get doc() { return doc; }, get last() { return last; }, get sel() { return sel; }, get also() { return also; }, project: (x, y, z) => { const v = v3(x, y, z).project(cam), b = canvas.getBoundingClientRect(); return [b.left + (v.x + 1) / 2 * b.width, b.top + (1 - v.y) / 2 * b.height]; } };
 commit(); frame();

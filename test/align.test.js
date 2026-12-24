@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { build } from './engine.js'; import { original } from '../src/original.js'; import { layout } from '../src/layout.js'; import { weld, openEdges } from '../src/solid.js';
+import { build } from './engine.js'; import { original } from '../src/original.js'; import { layout, ladderAt } from '../src/layout.js'; import { weld, openEdges } from '../src/solid.js';
 import { symmetrize, twin, alignTo, spread, match, mirrorCopy, syncLinks, centerLine, mid } from '../src/align.js'; import { newId } from '../src/generate.js';
 const tower = (id, x, o = {}) => ({ id, kind: 'tower', name: id, x, y: 0, base: 0, nx: 5, ny: 5, overhang: 4, deck: 40, hatch: null, ...o });
 const doc = (...parts) => ({ v: 1, name: '', style: { finish: 'smooth', scale: 100, seed: 1 }, parts, features: [] });
@@ -23,3 +23,5 @@ test('mirror copy brings doors and lean-tos along', () => {
   const h = layout(o).parts.get(ids[0]).body; assert.ok(Math.abs(h.x1 - 3.2) < .02); assert.equal(build(o).pieces, 1);
 });
 test('hipped roofs are closed, plain and shingled', () => { for (const [w, d] of [[18, 18], [30, 18]]) for (const stone of [false, true]) { const r = build(doc({ id: 'h', kind: 'house', x: 0, y: 0, base: 0, w, d, height: 50, ridge: 'peak', floor: null, hatch: null }), { stone }); assert.equal(openEdges(weld(r.mesh)), 0); assert.equal(r.pieces, 1); assert.ok(Math.abs(r.max[2] - 50) < .35, String(r.max[2])); } });
+test('a ladder stops at the deck below it, even when a longer one would clear it', () => {
+  const o = original(); o.parts.find(p => p.id === 'tower').y -= 8; const a = ladderAt(layout(o), o.features.find(f => f.kind === 'ladder')); assert.equal(a.foot, 36.8); });

@@ -20,3 +20,6 @@ input[type=number], input[type=text], select { font: inherit; color: inherit; ba
 input[type=number]::-webkit-inner-spin-button { display: none; } input[type=checkbox] { accent-color: var(--accent); justify-self: start; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; } .wide { width: 100%; margin-top: 8px; } p.dim { color: var(--dim); margin: 6px 0; }
 .list button { display: block; width: 100%; text-align: left; border-color: transparent; background: none; padding: 3px 8px; } .list button.kid { padding-left: 22px; color: var(--dim); } .list button.on { background: var(--ink); color: var(--panel); }
+.list button.too { background: color-mix(in srgb, #2f7fb8 22%, transparent); }
+.grid button.on { background: var(--ink); color: var(--panel); }
+#right { width: 256px; } #right .seg button { padding: 5px 2px; font-size: 12px; } #right .row { grid-template-columns: 76px 1fr; } #right .row:has(.seg) { grid-template-columns: 58px 1fr; }

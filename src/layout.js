@@ -94,12 +94,8 @@ export function openingAt(L, o) {
 /** Where a ladder stands: top at the tower's deck, foot on whatever deck (or ground) is below */
 export function ladderAt(L, o) {
   const h = L.parts.get(o.host); if (!h || h.p.kind !== 'tower') return null;
-  const f = sideOf(h.top, o.side); let foot = 0, run = 0;
-  for (let k = 0; k < 4; k++) {                                   // the foot moves out as the climb gets longer
-    run = (h.deck - foot + .3) * LRUN;
-    const r = sideRect(f, o.u - .1, o.u + .1, run - .7, run - .5);
-    const z = deckAt(L, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, h.deck - 1, h) ?? 0;
-    if (z === foot) break; foot = z;
-  }
-  return { h, f, foot, run, top: h.deck };
+  const f = sideOf(h.top, o.side), run = z => (h.deck - z + .3) * LRUN;   // the foot moves out as the climb gets longer
+  const levels = [...new Set(L.infos.filter(j => j !== h && j.p.kind === 'tower' && j.deck < h.deck - 1).map(j => j.deck))].sort((a, b) => b - a);
+  const foot = levels.find(z => { const r = sideRect(f, o.u - .1, o.u + .1, run(z) - .7, run(z) - .5); return deckAt(L, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, h.deck - 1, h) === z; }) ?? 0;
+  return { h, f, foot, run: run(foot), top: h.deck };
 }
