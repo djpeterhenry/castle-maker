@@ -36,7 +36,7 @@ export function placeHouse(doc, hostId, side, R, { len, rise, k = 2, within = nu
   const wide = topLen(k + 1);
   for (const a of spots) for (const l of [len, len * .75]) {
     const u0 = a * P - f.len / 2, r = sideRect(f, u0, u0 + wide, -W, l - W);
-    const part = { id: newId(doc), kind: 'house', name: 'House', x: r1(r.x0), y: r1(r.y0), base: h.base, w: r1(r.x1 - r.x0), d: r1(r.y1 - r.y0), height: r1(h.deck + rise), ridge: f.ax ? 'y' : 'x', floor: 'deck', hatch: null };
+    const part = { id: newId(doc), kind: 'house', name: 'House', x: r1(r.x0), y: r1(r.y0), base: h.p.base || 0, w: r1(r.x1 - r.x0), d: r1(r.y1 - r.y0), height: r1(h.deck + rise), ridge: f.ax ? 'y' : 'x', floor: 'deck', hatch: null };
     const i = infoOf(doc, part);
     if (within && !inside(i.body, within)) continue;
     if (clearOf(L, i, [hostId], 2)) { doc.parts.push(part); return part; }
@@ -44,7 +44,7 @@ export function placeHouse(doc, hostId, side, R, { len, rise, k = 2, within = nu
   return null;
 }
 /** a tower standing on a corner of a block, like the original */
-function cornerTower(doc, host, cx, cy, R, rise, k = 2) {
+export function cornerTower(doc, host, cx, cy, R, rise, k = 2) {
   const L = layout(doc), h = L.parts.get(host.id), t = h.top;
   const n = pick(R, [4, 5, 5, 5, 6]), o = n === 4 ? 3.6 : pick(R, [4, 5]), s = topLen(n) - 2 * o;
   const x = cx > 0 ? t.x1 - k * P : t.x0 + k * P - s, y = cy > 0 ? t.y1 - k * P : t.y0 + k * P - s;
@@ -123,7 +123,7 @@ function plainDoor(doc, h, side) { const f = { id: newId(doc), kind: 'opening', 
 function dressTower(doc, t, R, { deckDoor = false } = {}) {
   const lad = addLadder(doc, t, R); t.hatch = lad ? OPP[lad.side] : pick(R, SIDES);
   if (deckDoor || !lad) for (const s of SIDES) addOpening(doc, t, s, { ...DECKDOOR, w: 5.4, h: 8.4 });
-  if (R() < .5) for (const s of shuffle(R, SIDES).slice(0, 2)) if (s !== t.hatch) addOpening(doc, t, s, { ...SLIT, z: r1((t.deck - (t.base || 0)) * between(R, .45, .7)) });
+  if (R() < .5) for (const s of shuffle(R, SIDES).slice(0, 2)) if (s !== t.hatch) addOpening(doc, t, s, { ...SLIT, z: r1((t.deck - layout(doc).parts.get(t.id).base) * between(R, .45, .7)) });
 }
 
 /** a block with towers and houses joined to it */
@@ -136,7 +136,7 @@ function compact(doc, R, o, { x = 0, y = 0, small = false, box = null } = {}) {
   const towers = [], houses = [], rise = () => Math.round(between(R, 20, 32) * hf);
   for (const [cx, cy] of shuffle(R, [[-1, -1], [1, -1], [-1, 1], [1, 1]])) if (towers.length < o.towers) { const t = cornerTower(doc, b, cx, cy, R, rise()); if (t && (!box || inside(infoOf({ ...doc, parts: [] }, t).top, box))) towers.push(t); else if (t) doc.parts.pop(); }
   if (!towers.length && o.towers && nx >= 7 && ny >= 7) {           // or one standing on the deck
-    const t = { id: newId(doc), kind: 'tower', name: 'Turret', x: r1(b.x - .4), y: r1(b.y - .4), base: deck, nx: 4, ny: 4, overhang: 3.6, deck: deck + rise(), hatch: 'W' }; doc.parts.push(t); towers.push(t);
+    const t = { id: newId(doc), kind: 'tower', name: 'Turret', x: r1(b.x - .4), y: r1(b.y - .4), base: b.id, nx: 4, ny: 4, overhang: 3.6, deck: deck + rise(), hatch: 'W' }; doc.parts.push(t); towers.push(t);
   }
   for (const side of shuffle(R, SIDES)) if (houses.length < o.houses) {
     const h = placeHouse(doc, b.id, side, R, { len: between(R, 18, 26), rise: Math.round(between(R, 27, 38)), k: pick(R, [2, 2, 3]), within: box }); if (h) houses.push([h, side]);

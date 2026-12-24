@@ -1,6 +1,8 @@
 // The castle as a list of parts, and the numbers worked out from it. No 3D engine needed here.
 // Units are mm at 100%. x = east, y = north, z = up. A part's x,y is the low corner of its walls.
 //
+// base is 0 for the ground, or the id of the tower whose deck the part stands on.
+//
 // parts:    tower  {x,y,base,nx,ny,overhang,deck,hatch}          battlements on top; nx,ny = blocks per side
 //           house  {x,y,base,w,d,height,ridge,floor,hatch}       gabled roof; height = top of the ridge
 //           yard   {x,y,w,d,h}                                   thin courtyard floor that joins separate parts
@@ -38,16 +40,17 @@ export const inside = (a, b, e = .01) => a.x0 >= b.x0 - e && a.x1 <= b.x1 + e &&
 
 /** Work out every part's footprint and levels. Returns {parts: Map id -> info, warnings: [{id,text}]} */
 export function layout(doc) {
-  const parts = new Map(), warnings = [];
+  const parts = new Map(), warnings = [], byId = new Map(doc.parts.map(p => [p.id, p]));
+  const baseOf = p => { const on = typeof p.base === 'string' ? byId.get(p.base) : null; return on ? on.deck || 0 : +p.base || 0; };   // a part can stand on another's deck
   for (const p of doc.parts) {
     if (p.kind === 'tower') {
       const tw = topLen(p.nx), td = topLen(p.ny), o = p.overhang;
       const body = { x0: p.x, x1: p.x + tw - 2 * o, y0: p.y, y1: p.y + td - 2 * o };
-      parts.set(p.id, { p, body, top: grow(body, o), base: p.base || 0, deck: p.deck, zb: p.deck - FL, z1: p.deck, crown: p.deck - FL + PH + MH });
+      parts.set(p.id, { p, body, top: grow(body, o), base: baseOf(p), deck: p.deck, zb: p.deck - FL, z1: p.deck, crown: p.deck - FL + PH + MH });
     } else if (p.kind === 'house') {
       const body = { x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.d };
       const half = (p.ridge === 'x' ? p.d : p.w) / 2, eave = p.height - half - RO;      // 45 degree roof
-      parts.set(p.id, { p, body, top: grow(body, RO), base: p.base || 0, eave, half, z1: eave + RO, crown: p.height });
+      parts.set(p.id, { p, body, top: grow(body, RO), base: baseOf(p), eave, half, z1: eave + RO, crown: p.height });
     }
   }
   for (const p of doc.parts) if (p.kind === 'yard') { const body = { x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.d }; parts.set(p.id, { p, body, top: body, base: 0, z1: p.h, crown: p.h }); }
