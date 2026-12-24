@@ -19,6 +19,9 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => a
 const ccw = p => (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]) > 0 ? p : [p[0], p[2], p[1]];
 const rect = (a, b, c, d) => [[a, c], [b, c], [b, d], [a, d]];
 
+/** one outline from a face's triangles. On a slant they can miss each other by a hair, which would leave a thin ridge, so those seams are closed */
+const joined = (M3, T, tris) => T(T(T(T(new M3.CrossSection(tris)).offset(.01, 'Miter')).offset(-.01, 'Miter')).simplify(.002));
+
 export function carve(M3, T, tag, solid, tags, doc, L) {
   const { Manifold, CrossSection } = M3, seed = doc.style.seed || 1;
   // every flat, upright wall face of the finished castle, grouped by plane and part
@@ -66,7 +69,7 @@ export function carve(M3, T, tag, solid, tags, doc, L) {
   const joints = []; let count = 0;
   for (const [key, pl] of planes) {
     const info = L.parts.get(pl.part), R = rng(hash(key + seed)), rnd = (a, b) => a + (b - a) * R();
-    const reg = T(T(new CrossSection(pl.tris)).simplify(.002)); if (reg.area() < .5) continue;
+    const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue;
     const bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1], polys = reg.toPolygons();
     const m2 = Math.max(1, Math.round((hi - lo) / 2.3)), Z = pl.up ? Array.from({ length: m2 + 1 }, (_, k) => lo + (hi - lo) * k / m2) : rowsOf(info);
     const spans = z => {                                            // where a row crosses the wall
@@ -128,7 +131,7 @@ function shingles(M3, T, tag, g, tags, L, seed) {
     }
   }
   for (const [key, pl] of planes) {
-    const reg = T(T(new CrossSection(pl.tris)).simplify(.002)); if (reg.area() < 2) continue;
+    const reg = joined(M3, T, pl.tris); if (reg.area() < 2) continue;
     const R = rng(hash(key + seed)), rnd = (a, b) => a + (b - a) * R(), b = reg.bounds(), [u0, v0] = b.min, [u1, v1] = b.max, S = [];
     const cap = L.parts.get(pl.part).p.kind === 'house' ? CAP : 0, n = Math.max(1, Math.round((v1 - v0 - cap) / ROWS)), h = (v1 - v0 - cap) / n;
     /** one shingle: full height at its lower edge, sinking under the row above */
