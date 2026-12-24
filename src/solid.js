@@ -72,6 +72,8 @@ export function makeBuilder(M3) {
       if (j.z1 > i.deck + 1 && j.base < zt) { cuts.push(box(j.body, i.deck - .5, 1 + Math.max(j.z1, i.crown))); block.push(j.body); }
       if (j.p.kind === 'tower' && i.deck <= j.deck + 2 && i.crown > j.deck + .1) {      // walkways run into each other
         const a = grow(j.top, -W); if (a.x1 - a.x0 < .5 || a.y1 - a.y0 < .5) continue;
+        const m = grow(t, -W);                                      // no paper-thin fin where the two walkways nearly meet
+        for (const [lo, hi, p, q] of [['x0', 'x1', 'y0', 'y1'], ['y0', 'y1', 'x0', 'x1']]) if (Math.min(a[q], m[q]) > Math.max(a[p], m[p])) { if (a[lo] > m[hi] && a[lo] - m[hi] < .8) a[lo] = m[hi]; else if (m[lo] > a[hi] && m[lo] - a[hi] < .8) a[hi] = m[lo]; }
         cuts.push(box(a, j.deck, j.crown + 3)); block.push(a);
       }
     }

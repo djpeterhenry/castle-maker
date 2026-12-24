@@ -22,8 +22,15 @@ export function freeSpans(L, i, side, z0, z1, clear = 4, margin = 3.4) {
 }
 const widest = s => s.reduce((a, b) => !a || b[1] - b[0] > a[1] - a[0] ? b : a, null);
 
-const LIMIT = 232;                                                // widest castle that leaves room for a brim on the P2S plate
-const fits = (L, q) => { const b = L.infos.map(i => i.top).concat(q), w = (lo, hi) => Math.max(...b.map(r => r[hi])) - Math.min(...b.map(r => r[lo])); return w('x0', 'x1') <= LIMIT && w('y0', 'y1') <= LIMIT; };
+const ROOM = 232, HIGH = 246;                                     // widest and tallest print that fits the P2S with a brim
+let LIMIT = ROOM, mirrored = false;                               // the same in castle units: a castle printed at 75% can be a third bigger
+export const roomFor = scale => Math.min(420, Math.max(110, ROOM / (scale / 100)));
+export const isTower = p => /tower|turret/i.test(p.name || ''), isHouse = p => p.kind === 'house' && !isTower(p) && p.name !== 'Gatehouse';
+/** towers and houses in a castle, the way the Towers and Houses settings count them */
+export const counts = doc => ({ towers: doc.parts.filter(isTower).length, houses: doc.parts.filter(isHouse).length });
+/** tall castles get taller faster, walls stay lower than towers */
+const stretch = h => .8 + h * .09 + Math.max(0, h - 5) * .07, capped = (p, most = .6) => Math.min(most, p);
+const fits = (L, q) => { const b = L.infos.map(i => i.top).concat(q), w = (lo, hi) => Math.max(...b.map(r => r[hi])) - Math.min(...b.map(r => r[lo])); const x = mirrored ? 2 * Math.max(...b.map(r => Math.max(-r.x0, r.x1))) : w('x0', 'x1'); return x <= LIMIT && w('y0', 'y1') <= LIMIT; };
 /** can a part go here without bumping into anything but the parts it is meant to join? */
 function clearOf(L, cand, joins, gap = 3) {
   if (!fits(L, cand.top)) return false;
@@ -131,23 +138,34 @@ function dressTower(doc, t, R, { deckDoor = false } = {}) {
   if (R() < .5) for (const s of shuffle(R, SIDES).slice(0, 2)) if (s !== t.hatch) addOpening(doc, t, s, { ...SLIT, z: r1((t.deck - layout(doc).parts.get(t.id).base) * between(R, .45, .7)) });
 }
 
+/** up to n towers on the corners of some blocks, then standing against their sides */
+function addTowers(doc, R, blocks, n, rise, box) {
+  const out = []; if (n <= 0) return out;
+  const keep = t => { if (t && box && !inside(layout(doc).parts.get(t.id).top, box)) { doc.parts = doc.parts.filter(p => p !== t); return; } if (t) out.push(t); };
+  for (const [b, [x, y]] of shuffle(R, blocks.flatMap(b => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(c => [b, c])))) if (out.length < n && Math.min(b.nx, b.ny) >= 5) keep(cornerTower(doc, b, x, y, R, rise()));
+  if (blocks.length > 1 || n > 4) for (let k = 0; k < n * 4 && out.length < n; k++) { const b = pick(R, blocks); keep(attachBlock(doc, b, pick(R, SIDES), R, { box, m: 3, depth: 3, deck: r1(b.deck + rise()), kind: 'Tower' })); }
+  return out;
+}
+/** any still wanted go on top of the bigger towers */
+function addTurrets(doc, R, towers, n) { for (const t of shuffle(R, towers)) if (n > 0 && t.kind === 'tower' && turret(doc, t, R)) n--; return n; }
+
 /** a block with towers and houses joined to it */
 function compact(doc, R, o, { x = 0, y = 0, small = false, box = null } = {}) {
-  const V = o.variety || 0, s = small ? small === true ? 1 : small : o.size, hf = .8 + o.height * .09;
-  const nx = Math.round(between(R, 5 + s * .5, 6.4 + s * .9)), ny = Math.round(between(R, 5 + s * .5, 6.4 + s * .8));
+  const V = o.variety || 0, s = small ? small === true ? 1 : small : o.size, hf = stretch(o.height), full = Math.floor((LIMIT - 30 - W) / P);
+  const nx = Math.min(full, Math.round(between(R, 5 + s * .5, 6.4 + s * .9))), ny = Math.min(full, Math.round(between(R, 5 + s * .5, 6.4 + s * .8)));
   const deck = r1(Math.round(between(R, 31, 39) * hf / .8 * .85));
   const b = { id: newId(doc), kind: 'tower', name: small ? 'Keep' : 'Gate block', x: r1(x - topLen(nx) / 2 + 3.6), y: r1(y - topLen(ny) / 2 + 3.6), base: 0, nx, ny, overhang: 3.6, deck, hatch: null };
   doc.parts.push(b);
-  const towers = [], houses = [], rise = () => Math.round(between(R, 20, 32) * hf);
-  for (const [cx, cy] of shuffle(R, [[-1, -1], [1, -1], [-1, 1], [1, 1]])) if (towers.length < o.towers) { const t = cornerTower(doc, b, cx, cy, R, rise()); if (t && (!box || inside(infoOf({ ...doc, parts: [] }, t).top, box))) towers.push(t); else if (t) doc.parts.pop(); }
+  const houses = [], rise = () => Math.round(between(R, 20, 32) * hf);
+  const wings = [];                                                // lower or higher blocks built against this one
+  if (V) for (const side of shuffle(R, SIDES)) if (wings.length < Math.floor(V / 2) && R() < capped(V * .14, .8)) { const w = attachBlock(doc, b, side, R, { box }); if (w) wings.push([w, side]); }
+  const corner = addTowers(doc, R, [b], Math.min(o.towers, 4), rise, box), towers = [...corner, ...addTowers(doc, R, [...wings.map(w => w[0]), b], o.towers - corner.length, rise, box)];
   if (!towers.length && o.towers && nx >= 7 && ny >= 7) {           // or one standing on the deck
     const t = { id: newId(doc), kind: 'tower', name: 'Turret', x: r1(b.x - .4), y: r1(b.y - .4), base: b.id, nx: 4, ny: 4, overhang: 3.6, deck: deck + rise(), hatch: 'W' }; doc.parts.push(t); towers.push(t);
   }
-  const wings = [];                                                // lower or higher blocks built against this one
-  if (V) for (const side of shuffle(R, SIDES)) if (wings.length < Math.floor(V / 2) && R() < V * .16) { const w = attachBlock(doc, b, side, R, { box }); if (w) wings.push([w, side]); }
-  if (V) for (const t of towers) if (R() < V * .09) roofed(doc, t, R);
+  if (V) for (const t of towers) if (R() < capped(V * .08)) roofed(doc, t, R);
   const hosts = [b, ...wings.map(w => w[0]), b]; let tries = 0;
-  while (houses.length < o.houses && tries++ < 14) {
+  while (houses.length < o.houses && tries++ < 14 + o.houses * 5) {
     const host = pick(R, hosts), side = pick(R, SIDES), h = placeHouse(doc, host.id, side, R, { len: between(R, 18, 26), rise: Math.round(between(R, 27, 38)), k: pick(R, [2, 2, 3]), within: box, shape: roofShape(R, V) }); if (h) houses.push([h, side, host]);
   }
   // the gate goes on the wall with the most room, and in a courtyard any will do
@@ -155,12 +173,13 @@ function compact(doc, R, o, { x = 0, y = 0, small = false, box = null } = {}) {
   if (best.length) addOpening(doc, b, best[0][0], { ...GATE, w: small ? 7 : 8.5, h: small ? 13.5 : 16.8 }, 10);
   for (const [h, side, host] of houses) dressHouse(doc, h, host, side, R);
   for (const [w, side] of wings) dressBlock(doc, w, b, side, R);
-  for (const t of towers) if (t.kind === 'tower') { dressTower(doc, t, R); if (R() < V * .07) turret(doc, t, R); } else dressRoofed(doc, t, R);
+  for (const t of towers) if (t.kind === 'tower') { dressTower(doc, t, R); } else dressRoofed(doc, t, R);
+  addTurrets(doc, R, towers, o.towers - towers.length);
   if (!houses.length && !doc.features.some(f => f.kind === 'ladder' && towers.some(t => t.id === f.host))) b.hatch = pick(R, SIDES.filter(q => q !== best[0]?.[0]));
   return b;
 }
 
-const roofShape = (R, V) => R() < V * .07 ? 'peak' : R() < V * .07 ? 'across' : null;
+const roofShape = (R, V) => R() < capped(V * .06, .4) ? 'peak' : R() < capped(V * .07, .5) ? 'across' : null;
 /** swap a battlemented tower for one of the same width with a pointed roof */
 function roofed(doc, t, R) {
   const i = layout(doc).parts.get(t.id), w = r1(i.body.x1 - i.body.x0), d = r1(i.body.y1 - i.body.y0), tall = t.deck + 6 + Math.min(w, d) / 2 + Math.round(between(R, 0, 8));
@@ -176,7 +195,7 @@ function dressRoofed(doc, t, R) {
 function attachBlock(doc, host, side, R, { box = null, m = null, depth = null, deck = null, kind = 'Block' } = {}) {
   const L = layout(doc), h = L.parts.get(host.id); if (h.p.kind !== 'tower') return null;
   const f = sideOf(h.top, side), n = Math.round((f.len - W) / P) + 1, k = m ?? Math.min(n - 2, 3 + Math.floor(R() * 4)), q = depth ?? 3 + Math.floor(R() * 4); if (k < 3) return null;
-  const step = pick(R, [-12, -9, 8, 11, 15]), dk = deck ?? r1(Math.min(64, Math.max(22, h.deck + step)));
+  const step = pick(R, [-12, -9, 8, 11, 15]), dk = deck ?? r1(Math.min(Math.max(64, host.deck + 11), Math.max(22, h.deck + step)));
   const spots = shuffle(R, Array.from({ length: Math.max(0, n - k - 1) }, (_, a) => a + 1).concat(Math.floor((n - k) / 2)));
   for (const a of spots) for (const d of [q, 3]) {
     const u0 = a * P - f.len / 2, r = sideRect(f, u0, u0 + topLen(k), -W, topLen(d) - W);
@@ -217,46 +236,52 @@ function dressGuard(doc, t, R) { if (t.kind === 'house') return dressRoofed(doc,
 
 /** curtain walls between corner towers, with things in the yard. grand = bigger, up to two yards, wall towers, a real keep */
 function courtyard(doc, R, o, grand = false) {
-  const V = o.variety || 0, hf = .8 + o.height * .09, n = pick(R, grand ? [5, 6, 6] : [5, 5, 6]), to = n === 5 ? pick(R, [3.6, 4.4, 5]) : 5, s = topLen(n) - 2 * to, ov = 2 * P + 3.2 - 6;
+  const V = o.variety || 0, big = grand || o.size > 6, hf = stretch(o.height), hw = .8 + o.height * .09, n = pick(R, grand ? [5, 6, 6] : [5, 5, 6]), to = n === 5 ? pick(R, [3.6, 4.4, 5]) : 5, s = topLen(n) - 2 * to, ov = 2 * P + 3.2 - 6;
   const most = Math.floor((LIMIT - 2 * (s + to) + 2 * ov - W) / P) + 1;
-  const nx = Math.min(most, Math.round(grand ? 14 + o.size * 3.2 + between(R, -1, 1.5) : between(R, 9, 11) + o.size * 1.7)), ny = Math.min(most, Math.round(grand ? 13 + o.size * 3 + between(R, -1.5, 1.5) : between(R, 9, 10.5) + o.size * 1.4));
+  const part = (o.size - 1) / 9, from = grand ? 14 : 10, span = (lo, hi) => Math.max(8, Math.min(most, Math.round(Math.min(from, most) + (Math.max(most, from) - from) * part * (grand ? 1 : .8) + between(R, lo, hi))));
+  const nx = span(-1, 1.4), ny = span(-2.4, .6);
   const gx = topLen(nx) - 2 * ov, gy = topLen(ny) - 2 * ov;         // clear distance between tower faces
-  const wall = r1(Math.round(between(R, 23, 28) * hf)), X = gx / 2, Y = gy / 2, mid = X + s / 2, midY = Y + s / 2, tall = Math.round(between(R, 17, 24) * hf);
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b], k) => { const c = { id: newId(doc), kind: 'tower', name: 'Tower', x: r1(a < 0 ? -X - s : X), y: r1(b < 0 ? -Y - s : Y), base: 0, nx: n, ny: n, overhang: to, deck: wall + tall + (R() < .2 + V * .1 ? Math.round(between(R, 4, 8 + V * 2)) : 0), hatch: SIDES[(k + 2) % 4] }; doc.parts.push(c); return c; });
-  if (R() < V * .12) { const which = pick(R, [[0, 1, 2, 3], [2, 3], [0, 1], [Math.floor(R() * 4)]]); for (const k of which) roofed(doc, corners[k], R); }
+  const wall = r1(Math.round(between(R, 23, 28) * hw)), X = gx / 2, Y = gy / 2, mid = X + s / 2, midY = Y + s / 2, tall = Math.round(between(R, 17, 24) * hf);
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b], k) => { const c = { id: newId(doc), kind: 'tower', name: 'Tower', x: r1(a < 0 ? -X - s : X), y: r1(b < 0 ? -Y - s : Y), base: 0, nx: n, ny: n, overhang: to, deck: wall + tall + (R() < capped(.2 + V * .1, .8) ? Math.round(between(R, 4, 8 + V * 2)) : 0), hatch: SIDES[(k + 2) % 4] }; doc.parts.push(c); return c; });
+  if (R() < capped(V * .12)) { const which = pick(R, [[0, 1, 2, 3], [2, 3], [0, 1], [Math.floor(R() * 4)]]); for (const k of which) roofed(doc, corners[k], R); }
   const walls = {}, mk = (side, x, y, a, b, deck = wall, name = 'Wall') => { const p = { id: newId(doc), kind: 'tower', name, x: r1(x - topLen(a) / 2 + 3.6), y: r1(y - topLen(b) / 2 + 3.6), base: 0, nx: a, ny: b, overhang: 3.6, deck, hatch: null }; doc.parts.push(p); walls[side] = p; return p; };
-  mk('S', 0, -midY, nx, 3); mk('N', 0, midY, nx, 3); mk('W', -mid, 0, 3, ny); mk('E', mid, 0, 3, ny);
+  const uneven = () => V > 5 && R() < .6 ? wall + Math.round(between(R, 0, (V - 4) * 1.6)) : wall;      // very varied castles have walls of different heights
+  mk('S', 0, -midY, nx, 3, uneven()); mk('N', 0, midY, nx, 3, uneven()); mk('W', -mid, 0, 3, ny, uneven()); mk('E', mid, 0, 3, ny, uneven());
+  const spare = () => o.towers - doc.parts.filter(isTower).length;
   const guards = [...corners], yards = [{ x0: -mid + 4, x1: mid - 4, y0: -midY + 4, y1: midY - 4 }];
   const gateIn = (host, u = 0) => { for (const q of ['S', 'N']) doc.features.push({ id: newId(doc), kind: 'opening', host: host.id, side: q, ...GATE, u }); };
   /** the way through a wall: a plain arch, a block, a roofed gatehouse, or an arch between two towers */
   const gateway = w => {
-    const L = layout(doc), N = w.nx, r = R(), odd = N % 2, two = grand || V > 1;
+    const L = layout(doc), N = w.nx, r = R(), odd = N % 2, two = (grand || V > 1) && spare() >= 2;
     if (two && r < .3 && N >= 13) { const m = 3, a = Math.floor(N / 2) - m - (odd ? 0 : 1), l = across(doc, w, a, m, R, { deep: 4, rise: 16, name: 'Gate tower' }), q = l && across(doc, w, N - a - m, m, R, { deep: 4, rise: 16, name: 'Gate tower' }); if (l) guards.push(l); if (q) guards.push(q); gateIn(w); void L; return; }
-    if (r < .8) { const m = 4 + odd + (N > 16 && R() < .5 ? 2 : 0), roof = V && r < .3 + V * .08 ? pick(R, ['x', 'x', 'y', 'peak']) : null, g = across(doc, w, (N - m) / 2, m, R, { deep: pick(R, [3, 4]), rise: Math.round(between(R, 13, 18)), name: 'Gatehouse', roof }); if (g) { guards.push(g); gateIn(g); return; } }
+    if (r < .8) { const m = 4 + odd + (N > 16 && R() < .5 ? 2 : 0), roof = V && r < .3 + capped(V * .06, .4) ? pick(R, ['x', 'x', 'y', 'peak']) : null, g = across(doc, w, (N - m) / 2, m, R, { deep: pick(R, [3, 4]), rise: Math.round(between(R, 13, 18)), name: 'Gatehouse', roof }); if (g) { guards.push(g); gateIn(g); return; } }
     gateIn(w);
   };
-  if (grand && gy > 95) {                                            // a wall across the middle makes two yards
+  if (big && gy > 95) {                                            // a wall across the middle makes two yards
     const y = r1(-midY + 2 * midY * between(R, .3, .4)), c = mk('X', 0, y, Math.round((2 * mid + 7.2 - W) / P) + 1, 3, R() < .5 ? wall : wall + 9, 'Cross wall');
     yards.splice(0, 1, { x0: -mid + 4, x1: mid - 4, y0: y + 4, y1: midY - 4 }, { x0: -mid + 4, x1: mid - 4, y0: -midY + 4, y1: y - 4 }); void c;
   }
   gateway(walls.S); if (walls.X) gateway(walls.X);
   // towers along the longer walls
-  const roofRow = R() < V * .1 ? 'peak' : null;
-  for (const q of ['W', 'E', 'N']) { const w = walls[q], N = Math.max(w.nx, w.ny), m = 3 + (N % 2 ? 0 : 1); if (N < 14 || (!grand && R() > V * .2)) continue; const spots = N >= 23 ? [Math.round(N / 3 - m / 2), N - m - Math.round(N / 3 - m / 2)] : [(N - m) / 2]; for (const a of spots) { const t = across(doc, w, a, m, R, { deep: 4, rise: Math.round(between(R, 11, 16)), roof: roofRow }); if (t) guards.push(t); } }
+  const roofRow = R() < capped(V * .1, .5) ? 'peak' : null, yin = yards[0], yw = yin.x1 - yin.x0, yd = yin.y1 - yin.y0, room = yw > 74 && yd > (big ? 66 : 76) && (grand || o.size >= 3);
+  const forKeep = room ? Math.min(4, Math.round(Math.max(0, spare()) * .35)) : 0, slots = [];
+  for (const [q, w] of Object.entries(walls)) if (q !== 'X') { const N = Math.max(w.nx, w.ny), m = 3 + (N % 2 ? 0 : 1), c = Math.floor((N - 5) / (m + 4)); for (let k = 1; k <= c; k++) { const a = Math.round(N * k / (c + 1) - m / 2); if (q !== 'S' || Math.abs(a + m / 2 - N / 2) > 7) slots.push([w, a, m, Math.abs(k / (c + 1) - .5) + R() * .15]); } }
+  for (const [w, a, m] of slots.sort((p, q) => p[3] - q[3])) if (spare() > forKeep) { const t = across(doc, w, a, m, R, { deep: 4, rise: Math.round(between(R, 11, V > 5 ? 26 : 16)), roof: V > 5 ? (R() < .4 ? 'peak' : null) : roofRow }); if (t) guards.push(t); }
   // a keep in the biggest yard when there is room, then houses and sheds against the walls
-  const yin = yards[0], yw = yin.x1 - yin.x0, yd = yin.y1 - yin.y0; let left = o.houses, keep = null;
-  if (yw > 74 && yd > (grand ? 66 : 76) && (grand || o.size >= 3)) {
-    const kb = { x0: yin.x0 + 5, x1: yin.x1 - 5, y0: yin.y0 + (grand ? 8 : 20), y1: yin.y1 - 5 }, big = Math.min(5, Math.max(1, Math.floor((Math.min(kb.x1 - kb.x0, kb.y1 - kb.y0) - 52) / 14)));
-    const own = left > 1 ? grand ? Math.min(2, Math.floor(left / 2)) : 1 : 0; keep = compact(doc, R, { ...o, towers: grand ? pick(R, [1, 2, 2, 3]) : 1, houses: own, height: o.height + 1.5 }, { x: grand ? 0 : between(R, -4, 4), y: (kb.y0 + kb.y1) / 2, small: grand ? big : true, box: kb }); left -= own;
+  let left = o.houses, keep = null;
+  if (room) {
+    const kb = { x0: yin.x0 + 5, x1: yin.x1 - 5, y0: yin.y0 + (big ? 8 : 20), y1: yin.y1 - 5 }, fill = Math.min(9, Math.max(1, Math.floor((Math.min(kb.x1 - kb.x0, kb.y1 - kb.y0) - 52) / 14)));
+    const own = left > 1 ? big ? Math.min(4, Math.floor(left / 2.5)) : 1 : 0; keep = compact(doc, R, { ...o, towers: Math.max(0, Math.min(4, spare())), houses: own, height: o.height + 1.5 }, { x: big ? 0 : between(R, -4, 4), y: (kb.y0 + kb.y1) / 2, small: big ? fill : true, box: kb }); left = o.houses - doc.parts.filter(isHouse).length;
   }
   const yard = { id: newId(doc), kind: 'yard', name: 'Courtyard floor', x: r1(-mid), y: r1(-midY), w: r1(2 * mid), d: r1(2 * midY), h: 1.6 }; doc.parts.push(yard);
   const hs = [], faces = yards.flatMap((y, k) => [['W', 'E', y], ['E', 'W', y], ...(k === 0 ? [['N', 'S', y]] : [['S', 'N', y]]), ...(walls.X ? [['X', k === 0 ? 'N' : 'S', y]] : [])]); let tries = 0;
-  while (hs.length < left && tries++ < 30) { const [w, side, y] = pick(R, faces), h = placeHouse(doc, walls[w].id, side, R, { len: between(R, 18, 23), rise: Math.round(between(R, 24, 32)), k: pick(R, V > 1 ? [2, 2, 3, 4] : [2]), within: grow(y, .5), shape: roofShape(R, V) }); if (h) hs.push([h, walls[w], side]); }
+  while (hs.length < left && tries++ < 30 + left * 6) { const [w, side, y] = pick(R, faces), h = placeHouse(doc, walls[w].id, side, R, { len: between(R, 18, 23), rise: Math.round(between(R, 24, 32)), k: pick(R, V > 1 ? [2, 2, 3, 4] : [2]), within: grow(y, .5), shape: roofShape(R, V) }); if (h) hs.push([h, walls[w], side]); }
   for (const [h, w, side] of hs) dressHouse(doc, h, w, side, R);
-  if (V) for (const [w, side, y] of shuffle(R, faces).slice(0, Math.round(V * (grand ? 1.2 : .5)))) shed(doc, walls[w], side, R, y);
-  for (const g of guards) { dressGuard(doc, g, R); if (g.kind === 'tower' && R() < V * .05) turret(doc, g, R); }
+  if (V) for (const [w, side, y] of shuffle(R, faces).slice(0, Math.round(V * (big ? 1.2 : .5)))) shed(doc, walls[w], side, R, y);
+  for (const g of guards) { dressGuard(doc, g, R); }
+  addTurrets(doc, R, guards, spare());
   if (!grand && !V && R() < .6) for (const c of corners) for (const q of SIDES) if (R() < .4 && q !== c.hatch) addOpening(doc, c, q, { ...SLIT, z: r1(wall * .55) });
-  let steps = 0; for (const [side, k] of shuffle(R, [['W', 'E'], ['E', 'W'], ['N', 'S'], ['S', 'N'], ...(walls.X ? [['X', 'S'], ['X', 'N']] : [])])) if (steps < (grand ? 3 : 2) && addLadder(doc, walls[side], R, { ground: true, sides: [k] })) steps++;
+  let steps = 0; for (const [side, k] of shuffle(R, [['W', 'E'], ['E', 'W'], ['N', 'S'], ['S', 'N'], ...(walls.X ? [['X', 'S'], ['X', 'N']] : [])])) if (steps < (big ? 3 : 2) && addLadder(doc, walls[side], R, { ground: true, sides: [k] })) steps++;
 }
 /** a long low lean-to against the inside of a wall */
 function shed(doc, wall, side, R, yard) {
@@ -269,23 +294,23 @@ function shed(doc, wall, side, R, yard) {
 
 /** grows outward from one block: blocks at different heights, towers, houses, walls ending in towers */
 function rambling(doc, R, o) {
-  const V = o.variety || 0, hf = .8 + o.height * .09, nx = pick(R, [6, 7, 7, 8, 9]), ny = pick(R, [6, 7, 7, 8]);
+  const V = o.variety || 0, hf = stretch(o.height), nx = pick(R, [6, 7, 7, 8, 9]), ny = pick(R, [6, 7, 7, 8]);
   const first = { id: newId(doc), kind: 'tower', name: 'Main block', x: r1(-topLen(nx) / 2 + 3.6), y: r1(-topLen(ny) / 2 + 3.6), base: 0, nx, ny, overhang: 3.6, deck: Math.round(between(R, 32, 42) * hf), hatch: null }; doc.parts.push(first);
-  const blocks = [first], joined = [], towers = [], houses = [], reach = 30 + o.size * 17, box = { x0: -reach, x1: reach, y0: -reach, y1: reach };
+  const blocks = [first], joined = [], towers = [], houses = [], reach = Math.min(LIMIT / 2 + 8, 30 + o.size * 17), rise = () => Math.round(between(R, 19, 34) * hf), spare = () => o.towers - doc.parts.filter(isTower).length, box = { x0: -reach, x1: reach, y0: -reach, y1: reach };
   const want = 1 + Math.round(o.size * (1.3 + V * .22)); let tries = 0;
   while (joined.length < want && tries++ < want * 6) {
     const host = R() < .35 ? blocks.at(-1) : pick(R, blocks), side = pick(R, SIDES), thin = R() < .3;
-    const b = thin ? attachBlock(doc, host, side, R, { box, m: 3, depth: pick(R, [5, 7, 8]), deck: Math.max(22, Math.min(host.deck - 8, 32)), kind: 'Wall' }) : attachBlock(doc, host, side, R, { box, m: Math.min(6, 3 + Math.floor(R() * (2 + o.size * .5))) }); if (!b) continue;
+    const b = thin ? attachBlock(doc, host, side, R, { box, m: 3, depth: pick(R, [5, 7, 8]), deck: Math.max(22, Math.min(host.deck - 8, 32 * hf)), kind: 'Wall' }) : attachBlock(doc, host, side, R, { box, m: Math.min(7, 3 + Math.floor(R() * (2 + o.size * .5))) }); if (!b) continue;
     joined.push([b, host, side]); blocks.push(b);
-    if (thin) { const t = attachBlock(doc, b, side, R, { box, m: 3, depth: 3, deck: b.deck + Math.round(between(R, 14, 24)), kind: 'Tower' }) || endTower(doc, b, side, R, box); if (t) towers.push(t); }
+    if (thin && spare() > 0) { const t = attachBlock(doc, b, side, R, { box, m: 3, depth: 3, deck: b.deck + Math.round(between(R, 14, 24)), kind: 'Tower' }) || endTower(doc, b, side, R, box); if (t) towers.push(t); }
   }
-  const spots = shuffle(R, blocks.flatMap(b => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(c => [b, c]))), wantT = o.towers + Math.floor(o.size / 2); let n = 0;
-  for (const [b, [x, y]] of spots) if (n < wantT && Math.min(b.nx, b.ny) >= 5) { const t = cornerTower(doc, b, x, y, R, Math.round(between(R, 19, 34) * hf)); if (!t) continue; if (!inside(infoOf({ ...doc, parts: doc.parts.filter(p => p === t || p.id === t.base) }, t).top, grow(box, 8))) { doc.parts.pop(); continue; } n++; if (R() < V * .09) roofed(doc, t, R); towers.push(t); }
-  tries = 0; while (houses.length < o.houses && tries++ < 40) { const b = pick(R, blocks), side = pick(R, SIDES), h = placeHouse(doc, b.id, side, R, { len: between(R, 17, 26), rise: Math.round(between(R, 24, 36)), k: pick(R, [2, 2, 3, 4]), within: grow(box, 8), shape: roofShape(R, V) }); if (h) houses.push([h, b, side]); }
+  towers.push(...addTowers(doc, R, blocks, spare(), rise, grow(box, 8))); if (V) for (const t of towers) if (R() < capped(V * .08)) roofed(doc, t, R);
+  tries = 0; while (houses.length < o.houses && tries++ < 40 + o.houses * 5) { const b = pick(R, blocks), side = pick(R, SIDES), h = placeHouse(doc, b.id, side, R, { len: between(R, 17, 26), rise: Math.round(between(R, 24, 36)), k: pick(R, [2, 2, 3, 4]), within: grow(box, 8), shape: roofShape(R, V) }); if (h) houses.push([h, b, side]); }
   const L = layout(doc), g = blocks.slice(0, 3).flatMap(b => SIDES.map(q => [b, q, widest(freeSpans(L, L.parts.get(b.id), q, 0, 17, 14))])).filter(q => q[2] && q[0].deck > 24).sort((p, q) => q[2][1] - q[2][0] - p[2][1] + p[2][0])[0]; if (g) addOpening(doc, g[0], g[1], { ...GATE }, 10);
   for (const [b, host, side] of joined) dressBlock(doc, b, host, side, R);
   for (const [h, b, side] of houses) dressHouse(doc, h, b, side, R);
-  for (const t of towers) if (t.kind === 'house') dressRoofed(doc, t, R); else { dressTower(doc, t, R, { deckDoor: R() < .3 }); if (R() < V * .07) turret(doc, t, R); }
+  for (const t of towers) if (t.kind === 'house') dressRoofed(doc, t, R); else { dressTower(doc, t, R, { deckDoor: R() < .3 }); }
+  addTurrets(doc, R, towers, spare());
 }
 /** a tower wider than the wall it ends */
 function endTower(doc, wall, side, R, box) {
@@ -296,10 +321,31 @@ function endTower(doc, wall, side, R, box) {
 
 const A = ['Raven', 'Oak', 'Stone', 'Winter', 'Fox', 'Iron', 'Hazel', 'Falcon', 'Moss', 'Ember', 'Thorn', 'Silver', 'Badger', 'High', 'Old', 'Wolf'], B = ['hold', 'ford', 'keep', 'watch', 'gate', 'crag', 'moor', 'wick', 'mont', 'fell', 'stead', 'burgh'];
 
-/** options: seed, type 'compact'|'rambling'|'courtyard'|'grand', size 1-5, height 1-5, variety 0-5, towers 0-4, houses 0-8, symmetric */
+/** how many towers and houses suit a layout, when nobody asked for a number */
+function suggest(o) {
+  const R = rng(hash('counts' + o.seed + o.type)), n = (base, per) => Math.max(0, Math.round(base + per * o.size + between(R, -1, 1)));
+  return { compact: [n(.8, .35), n(.8, .3)], rambling: [n(1.5, .8), n(1, .6)], courtyard: [n(4.5, .6), n(1, .5)], grand: [n(8, .8), n(2.5, .7)] }[o.type];
+}
+export const FEWEST = { compact: 0, rambling: 0, courtyard: 4, grand: 4 };                 // courtyards always have their corner towers
+/**
+ * options: seed, type 'compact'|'rambling'|'courtyard'|'grand', size 1-10 (10 fills the plate), height 1-10, variety 0-10, symmetric,
+ * towers and houses: totals to aim for, or null to let the generator choose.
+ * Tries a few variations and keeps the one closest to the numbers asked for.
+ */
 export function generate(opt, style = {}) {
-  const o = { seed: 1, type: 'compact', size: 2, height: 3, variety: 0, towers: 1, houses: 1, symmetric: false, ...opt }, R = rng(hash('castle' + o.seed + o.type));
-  let doc = emptyDoc({ ...style, seed: hash(o.seed) % 9999 + 1 }); nextId = 1; doc.name = pick(R, A) + pick(R, B);
+  const o = { seed: 1, type: 'compact', size: 3, height: 3, variety: 0, towers: null, houses: null, symmetric: false, ...opt }, auto = suggest(o), scale = (style.scale || 100) / 100;
+  const want = { towers: Math.max(FEWEST[o.type], o.towers ?? auto[0]), houses: o.houses ?? auto[1] }; let aim = { ...want }, best = null, low = Infinity;
+  LIMIT = roomFor(scale * 100); mirrored = !!o.symmetric;
+  for (let k = 0; k < 16 && low > 0; k++) {
+    const doc = attempt({ ...o, ...aim }, style, k), n = counts(doc), miss = Math.abs(want.towers - n.towers) + Math.abs(want.houses - n.houses), over = Math.max(...layout(doc).infos.map(i => i.crown)) > HIGH / scale ? 100 : 0;
+    if (miss + over < low) { low = miss + over; best = doc; }
+    for (const q of ['towers', 'houses']) aim[q] = Math.max(0, Math.min(want[q] + 6, aim[q] + Math.sign(want[q] - n[q])));
+  }
+  return best;
+}
+function attempt(o, style, k) {
+  const R = rng(hash('castle' + o.seed + o.type + (k ? ':' + k : '')));
+  let doc = emptyDoc({ ...style, seed: hash(o.seed) % 9999 + 1 }); nextId = 1; const N = rng(hash('name' + o.seed + o.type)); doc.name = pick(N, A) + pick(N, B);
   if (o.type === 'courtyard' || o.type === 'grand') courtyard(doc, R, o, o.type === 'grand'); else if (o.type === 'rambling') rambling(doc, R, o); else compact(doc, R, o);
   if (o.symmetric) { doc = tidyMirror(doc); doc.sym = { x: 0 }; }
   const L = layout(doc); doc.features = doc.features.filter(f => f.kind === 'ladder' ? ladderAt(L, f) : openingAt(L, f));

@@ -4,7 +4,7 @@ import BuildWorker from './worker.js?worker&inline';
 import settings from './p2s/project_settings.json?raw';
 import model from './p2s/3dmodel.model.txt?raw';
 import { W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt } from './layout.js';
-import { generate, emptyDoc, newId, placeHouse, cornerTower, addOpening, addLadder, freeSpans, GATE, DOOR, DECKDOOR, WINDOW, SLIT } from './generate.js';
+import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addLadder, freeSpans, GATE, DOOR, DECKDOOR, WINDOW, SLIT } from './generate.js';
 import { original } from './original.js';
 import { rng } from './stone.js';
 import { symmetrize, halfOf, centerLine, twin, mirrorCopy, setTop as raise, match, syncLinks, alignTo, spread, snapTo, free, mid } from './align.js';
@@ -15,10 +15,10 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const PLATE = 256, BRIM = 5, G_PER_CM3 = 1.11, HOURS_PER_G = { stone: .12, smooth: .097 };   // from castles sliced for the P2S at 0.12 mm; good to about 20%
 
 // ---------- state ----------
-let doc, gen = { seed: 1, type: 'compact', size: 2, height: 3, variety: 2, towers: 2, houses: 2, symmetric: false }, sel = null, also = [], side = { x: -1, y: -1 }, guides = [], undo = [], redo = [], saved = '', last = null;
+let doc, gen = { seed: 1, type: 'compact', size: 3, height: 3, variety: 2, auto: true, towers: 2, houses: 2, symmetric: false }, sel = null, also = [], side = { x: -1, y: -1 }, guides = [], undo = [], redo = [], saved = '', last = null;
 const chosen = () => [sel, ...also].map(find).filter(Boolean);
 const find = id => doc.parts.find(p => p.id === id) || doc.features.find(f => f.id === id), isPart = o => !!o && doc.parts.includes(o);
-try { const s = JSON.parse(localStorage.getItem('castle')); if (s?.doc?.parts) { doc = s.doc; gen = { ...gen, ...s.gen }; } } catch { /* start fresh */ }
+try { const s = JSON.parse(localStorage.getItem('castle')); if (s?.doc?.parts) { doc = s.doc; gen = { ...gen, ...s.gen }; if (gen.towers === null) gen.towers = 2; } } catch { /* start fresh */ }
 doc ??= original();
 
 /** keep linked parts equal and the two halves of a symmetric castle alike, copying from the side being worked on */
@@ -284,16 +284,23 @@ const check = (label, v, set) => { const id = 'i' + uid++, c = el('input', { typ
 const btn = (t, f, o = {}) => { const b = el('button', { textContent: t, ...o }); b.onclick = f; return b; };
 const seg = (v, opts, set) => { const d = el('div', { className: 'seg group' }); for (const [k, t] of opts) d.append(btn(t, () => set(k), { className: k === v ? 'on' : '' })); return d; };
 
-function runGen() { const g = generate(gen, { finish: doc.style.finish, slope: doc.style.slope, scale: doc.style.scale }); load(g); }
+let made = '';                                                      // tells a freshly generated castle from an edited one
+function runGen() { const g = generate({ ...gen, ...(gen.auto ? { towers: null, houses: null } : {}) }, { finish: doc.style.finish, slope: doc.style.slope, scale: doc.style.scale }); made = g.parts.length + ':' + g.name; load(g); }
 function leftPanel() {
-  const live = (k, label, min, max) => { const s = slider(label, gen[k], min, max, 1, v => { gen[k] = clamp(Math.round(v), k === 'seed' ? 0 : min, k === 'seed' ? 1e9 : max); }); for (const i of s.querySelectorAll('input')) { const f = i.onchange; i.onchange = () => { if (i.type === 'number' && i.value !== '') gen[k] = clamp(Math.round(+i.value), min, max); runGen(); }; void f; } return s; };
+  const live = (k, label, min, max, tip) => { const s = slider(label, gen[k], min, max, 1, () => {}); s.title = tip; for (const i of s.querySelectorAll('input')) i.onchange = () => { if (i.value === '' || !isFinite(i.value)) return; gen[k] = clamp(Math.round(+i.value), min, max); runGen(); }; return s; };
+  const few = FEWEST[gen.type], n = counts(doc), many = (v, w) => `${v} ${w}${v === 1 ? '' : 's'}`, short = [['towers', Math.max(few, gen.towers)], ['houses', gen.houses]].filter(([k, v]) => n[k] < v).map(([k, v]) => `${n[k]} of ${v} ${k}`), fresh = made && made === doc.parts.length + ':' + doc.name;
+  const tally = gen.auto || !fresh || !short.length ? `This castle has ${many(n.towers, 'tower')} and ${many(n.houses, 'house')}.` : `Only ${short.join(' and ')} fit. ${gen.size < 10 ? 'Try a bigger size.' : 'Try Grand, or a smaller print scale.'}`;
   const genSym = check('Symmetric', !!gen.symmetric, () => {}); genSym.querySelector('input').onchange = e => { gen.symmetric = e.target.checked; runGen(); };
   const seed = el('input', { type: 'number', value: gen.seed, id: 'seed', min: 0 }); seed.onchange = () => { gen.seed = Math.abs(Math.round(+seed.value)) || 1; runGen(); };
   $('left').replaceChildren(
     el('h2', { textContent: 'Generate' }), el('div', { className: 'grid' }, ...[['compact', 'Compact'], ['rambling', 'Rambling'], ['courtyard', 'Courtyard'], ['grand', 'Grand']].map(([k, t]) => btn(t, () => { gen.type = k; runGen(); }, { className: gen.type === k ? 'on' : '' }))),
-    live('size', 'Size', 1, 5), live('height', 'Height', 1, 5), live('variety', 'Variety', 0, 5), ...(gen.type === 'compact' || gen.type === 'rambling' ? [live('towers', 'Towers', 0, 4)] : []), live('houses', 'Houses', 0, 8), genSym, row('Seed', seed, 'seed'),
+    live('size', 'Size', 1, 10, 'How much ground the castle covers'), live('height', 'Height', 1, 10, 'How tall the towers and walls are'), live('variety', 'Variety', 0, 10, 'How often unusual features turn up'),
+    el('p', { className: 'dim', textContent: gen.variety === 0 ? 'Variety 0: plain and regular.' : gen.variety < 6 ? 'Variety adds pointed roofs, side blocks, sheds, gatehouse styles and mixed tower heights.' : 'High variety also makes walls of different heights and mixes tower styles along them.' }),
+    row('Towers and houses', seg(gen.auto, [[true, 'Auto'], [false, 'Choose']], k => { if (gen.auto && !k) { gen.towers = Math.max(few, n.towers); gen.houses = n.houses; } gen.auto = k; runGen(); })),
+    ...(gen.auto ? [] : [live('towers', 'Towers', few, 20, 'All towers and turrets, including corner, wall and keep towers'), live('houses', 'Houses', 0, 16, 'All houses with an upper room; sheds and gatehouses are extra')]),
+    el('p', { className: 'dim', textContent: tally + (!gen.auto && few ? ' Towers include the four corner ones.' : '') }), genSym, row('Seed', seed, 'seed'),
     btn('New castle', () => { gen.seed = 1 + Math.floor(Math.random() * 99999); runGen(); }, { className: 'main wide' }),
-    btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 5), height: r(1, 5), variety: r(1, 5), towers: r(1, 4), houses: r(1, 7), symmetric: Math.random() < .3 }; runGen(); }, { className: 'wide' }),
+    btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 10), height: r(1, 8), variety: r(1, 10), auto: true, towers: gen.towers, houses: gen.houses, symmetric: Math.random() < .3 }; runGen(); }, { className: 'wide' }),
     btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
     el('h2', { textContent: 'Add' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['block', 'Block'], ['wall', 'Wall'], ['house', 'House'], ['leanto', 'Lean-to'], ['yard', 'Yard floor'], ['gate', 'Gate'], ['door', 'Door'], ['deckdoor', 'Deck door'], ['window', 'Window'], ['slit', 'Arrow slit'], ['ladder', 'Ladder']].map(([k, t]) => btn(t, () => add(k)))),
     el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you.' }));
@@ -348,7 +355,7 @@ function rightPanel() {
   const o = find(sel), list = el('div', { className: 'list' }); let n = 0;
   for (const p of doc.parts) { list.append(btn(p.name || p.kind, e => select(p.id, e.shiftKey), { className: p.id === sel ? 'on' : also.includes(p.id) ? 'too' : '' })); for (const f of doc.features) if (f.host === p.id) { n++; list.append(btn(`${f.name || f.kind}, ${f.side}`, e => select(f.id, e.shiftKey), { className: 'kid' + (f.id === sel ? ' on' : also.includes(f.id) ? ' too' : '') })); } } void n;
   $('right').replaceChildren(...(also.length ? [el('h2', { textContent: `${also.length + 1} selected` }), ...groupPanel()] : o ? [el('h2', { textContent: 'Selected' }), ...inspector(o)] : []), ...symPanel(), el('h2', { textContent: 'Print' }),
-    slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }), check('Sloped overhangs', doc.style.slope, v => { doc.style.slope = v; }), el('p', { className: 'dim', textContent: 'Sloped overhangs need less support under the battlements.' }),
+    slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }), check('Sloped overhangs', doc.style.slope, v => { doc.style.slope = v; }), el('p', { className: 'dim', textContent: 'Sloped overhangs need less support under the battlements.' }), el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` }),
     ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : []), el('h2', { textContent: 'Parts' }), list);
 }
 function panels() { if (dragging) { return; } leftPanel(); rightPanel(); }
