@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { build } from './engine.js'; import { generate } from '../src/generate.js'; import { weld, openEdges } from '../src/solid.js';
-const N = +(process.env.N || 200), SHARDS = 3;
+const N = +(process.env.N || 200), SHARDS = 5;
 /** node runs test files side by side, so the seeds are dealt out over several small files */
 export const check = (type, shard) => test(`random ${type} castles ${shard + 1}/${SHARDS} are watertight, in one piece, and fit the plate`, () => {
   const bad = []; let big = 0;

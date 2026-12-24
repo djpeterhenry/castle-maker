@@ -63,8 +63,8 @@ let vw = 0, vh = 0; function size() { const w = $('view').clientWidth, h = $('vi
 
 const C = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, new THREE.Color(v)]));
 const COLORS = {
-  smooth: C({ wall: '#cf9f66', floor: '#dcb47e', slope: '#cf9f66', roof: '#b98448', wood: '#e0bd8a', inner: '#b58a57', ground: '#c9a272', joint: '#b58a57' }),
-  stone: C({ wall: '#b9b6ae', floor: '#c4c0b4', slope: '#b9b6ae', roof: '#9c5236', wood: '#b9874f', inner: '#8d897f', ground: '#a39a83', joint: '#85817a' }),
+  smooth: C({ wall: '#cf9f66', floor: '#dcb47e', slope: '#cf9f66', roof: '#b98448', wood: '#e0bd8a', inner: '#b58a57', ground: '#c9a272', joint: '#b58a57', stone: '#cf9f66', shingle: '#b98448', gap: '#8f6433' }),
+  stone: C({ wall: '#a6a7a6', floor: '#b0afaa', slope: '#a6a7a6', roof: '#9c5236', wood: '#b9874f', inner: '#8d897f', ground: '#a39a83', joint: '#6f6e6b', stone: '#a6a7a6', shingle: '#9c5236', gap: '#6b3522' }),
 };
 function show({ r, error }, final) {
   if (error) { $('status').replaceChildren(el('span', { className: 'bad', textContent: 'This castle could not be built: ' + error })); return; }
@@ -287,7 +287,7 @@ function rightPanel() {
   for (const p of doc.parts) { list.append(btn(p.name || p.kind, () => select(p.id), { className: p.id === sel ? 'on' : '' })); for (const f of doc.features) if (f.host === p.id) { n++; list.append(btn(`${f.name || f.kind}, ${f.side}`, () => select(f.id), { className: 'kid' + (f.id === sel ? ' on' : '') })); } } void n;
   $('right').replaceChildren(...(o ? [el('h2', { textContent: 'Selected' }), ...inspector(o)] : []), el('h2', { textContent: 'Print' }),
     slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last); }), check('Sloped overhangs', doc.style.slope, v => { doc.style.slope = v; }), el('p', { className: 'dim', textContent: 'Sloped overhangs need less support under the battlements.' }),
-    ...(doc.style.finish === 'stone' ? [btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : []), el('h2', { textContent: 'Parts' }), list);
+    ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : []), el('h2', { textContent: 'Parts' }), list);
 }
 function panels() { if (dragging) { return; } leftPanel(); rightPanel(); }
 

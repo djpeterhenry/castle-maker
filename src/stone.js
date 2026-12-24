@@ -1,5 +1,5 @@
 // Carves the walls into rows of slightly uneven stones. Joints are cut inward, so sizes don't change.
-// Only faces tagged 'wall' are carved: ladders, roofs, floors and rooms stay smooth.
+// Roofs get overlapping shingles the same way. Ladders, floors and rooms stay smooth.
 import { W, PH, MH, FL, LW, sideOf, openingAt, ladderAt } from './layout.js';
 const D = .5, GT = .72, GB = .34;             // joint depth, width at the face, width at the bottom
 const JIT = .13, LEN = 4.3, ROW = 2.87;       // corner wobble, typical stone length, row height
@@ -87,9 +87,45 @@ export function carve(M3, T, tag, solid, tags, doc, L) {
       const hole = T(T(T(CrossSection.union(sp.map(p => T(new CrossSection([p]))))).offset(GB / 2, 'Miter')).extrude(9));
       set = T(T(set.subtract(T(hole.translate([0, 0, -5])))).add(T(Manifold.union(sp.map(stone).filter(Boolean)))));
     }
-    const cut = T(T(T(reg.extrude(D + .2)).translate([0, 0, -D])).subtract(set)), m = new Array(16).fill(0);
+    const cut = T(tag(T(T(reg.extrude(D + .2)).translate([0, 0, -D])), pl.part, 'joint').subtract(tag(set, pl.part, 'stone'))), m = new Array(16).fill(0);
     m[1 - pl.ax] = 1; m[6] = 1; m[8 + pl.ax] = pl.s; m[12 + pl.ax] = pl.c; m[15] = 1;
-    joints.push(tag(T(cut.transform(m)), pl.part, 'joint'));
+    joints.push(T(cut.transform(m)));
   }
+  if (doc.style.shingles !== false) joints.push(...shingles(M3, T, tag, g, tags, L, seed));
   return joints.length ? T(Manifold.union(joints)) : null;
+}
+
+const SD = .5, STEP = .36, ROWS = 3.1, WIDE = 3.4, SLOT = .5, CAP = 1.7;   // groove depth, drop at each row, row spacing, shingle width, gap, ridge tile
+
+/** what to cut away from every sloped roof face to leave rows of shingles, each row lapping the one below */
+function shingles(M3, T, tag, g, tags, L, seed) {
+  const { Manifold, CrossSection } = M3, V = g.vertProperties, np = g.numProp, planes = new Map(), out = [];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  for (let r = 0; r < g.runOriginalID.length; r++) {
+    const t = tags.get(g.runOriginalID[r]); if (t?.mat !== 'roof') continue;
+    for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
+      const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; }), c = cross([0, 1, 2].map(k => q[1][k] - q[0][k]), [0, 1, 2].map(k => q[2][k] - q[0][k])), l = Math.hypot(...c);
+      if (l < 1e-5) continue; const n = c.map(v => v / l); if (n[2] < .3 || n[2] > .98) continue;      // sloped and facing up
+      const key = [t.part, ...n.map(v => Math.round(v * 50) + 0)].join('|');       // + 0 so that -0 and 0 are the same face
+      if (!planes.has(key)) { const h = Math.hypot(n[0], n[1]), up = [-n[0] * n[2] / h, -n[1] * n[2] / h, h]; planes.set(key, { part: t.part, n, up, u: cross(up, n), d: dot(n, q[0]), tris: [] }); }
+      const pl = planes.get(key); pl.tris.push(q.map(v => [dot(v, pl.u), dot(v, pl.up)]));
+    }
+  }
+  for (const [key, pl] of planes) {
+    const reg = T(T(new CrossSection(pl.tris)).simplify(.002)); if (reg.area() < 2) continue;
+    const R = rng(hash(key + seed)), rnd = (a, b) => a + (b - a) * R(), b = reg.bounds(), [u0, v0] = b.min, [u1, v1] = b.max, S = [];
+    const cap = L.parts.get(pl.part).p.kind === 'house' ? CAP : 0, n = Math.max(1, Math.round((v1 - v0 - cap) / ROWS)), h = (v1 - v0 - cap) / n;
+    /** one shingle: full height at its lower edge, sinking under the row above */
+    const tile = (a, c, lo, hi, top, drop) => { const w = rnd(0, .09), k = rnd(-.09, .09); S.push(T(Manifold.hull([[a, lo - k, -SD - .2], [c, lo + k, -SD - .2], [a, hi, -SD - .2], [c, hi, -SD - .2], [a, lo - k, top - w], [c, lo + k, top - w], [a, hi, top - drop], [c, hi, top - drop]]))); };
+    const line = (wide, shift, f) => {                              // cut a row into pieces, none of them slivers
+      const m = Math.max(1, Math.round((u1 - u0) / wide)), p = (u1 - u0) / m, x = [u0 - 2]; for (let k = shift ? 0 : 1; k < m; k++) x.push(u0 + (k + (shift ? .5 : 0)) * p + (wide === WIDE ? rnd(-.14, .14) * p : 0));   // ridge tiles stay even, so both slopes match
+      x.push(u1 + 2);
+      for (let k = 0; k + 1 < x.length; k++) f(x[k] + (k ? SLOT / 2 : 0), x[k + 1] - (k + 2 < x.length ? SLOT / 2 : 0));
+    };
+    for (let r = 0; r < n; r++) line(WIDE, r % 2, (a, c) => tile(a, c, r ? v0 + r * h : v0 - 2, v0 + (r + 1) * h + (r === n - 1 && !cap ? 2 : .3), 0, STEP));
+    if (cap) line(5.2, 0, (a, c) => S.push(T(T(Manifold.cube([c - a, cap + 2, SD + 1])).translate([a, v1 - cap, -SD - .2]))));
+    const cut = T(tag(T(T(reg.extrude(SD + .05)).translate([0, 0, -SD])), pl.part, 'gap').subtract(tag(T(Manifold.union(S)), pl.part, 'shingle')));
+    out.push(T(cut.transform([...pl.u, 0, ...pl.up, 0, ...pl.n, 0, ...pl.n.map(v => v * pl.d), 1])));
+  }
+  return out;
 }

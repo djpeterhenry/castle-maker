@@ -1,9 +1,9 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { build } from './engine.js'; import { generate } from '../src/generate.js'; import { weld, openEdges } from '../src/solid.js'; import { rng } from '../src/stone.js';
 /** rough handling: move, stretch and re-side things at random, then check the solid is still closed */
-export const rough = shard => test(`castles stay watertight after random edits ${shard + 1}/3`, () => {
+export const rough = shard => test(`castles stay watertight after random edits ${shard + 1}/6`, () => {
   const bad = [];
-  for (let s = 1 + shard; s <= 150; s += 3) {
+  for (let s = 1 + shard; s <= 150; s += 6) {
     const doc = generate({ seed: s, type: s % 3 ? 'compact' : 'courtyard', size: 1 + s % 3, towers: s % 4, houses: s % 3 }), R = rng(s), pick = a => a[Math.floor(R() * a.length)], half = v => Math.round(v * 2) / 2;
     for (let k = 0; k < 6; k++) {
       const p = pick(doc.parts), f = pick(doc.features);
