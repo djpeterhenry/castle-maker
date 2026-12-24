@@ -1,0 +1,95 @@
+// Carves the walls into rows of slightly uneven stones. Joints are cut inward, so sizes don't change.
+// Only faces tagged 'wall' are carved: ladders, roofs, floors and rooms stay smooth.
+import { W, PH, MH, FL, LW, sideOf, openingAt, ladderAt } from './layout.js';
+const D = .5, GT = .72, GB = .34;             // joint depth, width at the face, width at the bottom
+const JIT = .13, LEN = 4.3, ROW = 2.87;       // corner wobble, typical stone length, row height
+
+export function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+export const hash = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+
+/** shrink a convex counterclockwise polygon by d; null if nothing is left */
+function inset(p, d) {
+  const n = p.length, L = p.map((a, i) => { const b = p[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), x = -(b[1] - a[1]) / l, y = (b[0] - a[0]) / l; return [x, y, x * a[0] + y * a[1] + d]; });
+  const q = L.map((b, i) => { const a = L[(i + n - 1) % n], k = a[0] * b[1] - a[1] * b[0]; return [(a[2] * b[1] - b[2] * a[1]) / k, (a[0] * b[2] - b[0] * a[2]) / k]; });
+  for (let i = 0; i < n; i++) { const a = p[i], b = p[(i + 1) % n], c = q[i], e = q[(i + 1) % n]; if ((b[0] - a[0]) * (e[0] - c[0]) + (b[1] - a[1]) * (e[1] - c[1]) <= .02) return null; }
+  return q;
+}
+const rect = (a, b, c, d) => [[a, c], [b, c], [b, d], [a, d]];
+
+export function carve(M3, T, tag, solid, tags, doc, L) {
+  const { Manifold, CrossSection } = M3, seed = doc.style.seed || 1;
+  // every flat, upright wall face of the finished castle, grouped by plane and part
+  const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map();
+  for (let r = 0; r < g.runOriginalID.length; r++) {
+    const t = tags.get(g.runOriginalID[r]); if (!t || t.mat !== 'wall') continue;
+    for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
+      const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; });
+      for (const ax of [0, 1]) if (Math.abs(q[0][ax] - q[1][ax]) < 1e-3 && Math.abs(q[0][ax] - q[2][ax]) < 1e-3) {
+        const [a, b, c] = q.map(v => [v[1 - ax], v[2]]), cr = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]); if (Math.abs(cr) < 1e-6) break;
+        const s = (cr > 0) === (ax === 0) ? 1 : -1, key = [t.part, ax, s, q[0][ax].toFixed(2)].join('|');
+        if (!planes.has(key)) planes.set(key, { part: t.part, ax, s, c: q[0][ax], tris: [] });
+        planes.get(key).tris.push(cr > 0 ? [a, b, c] : [a, c, b]); break;
+      }
+    }
+  }
+  // rows line up all around the castle
+  const R0 = rng(hash('rows' + seed)), top = Math.max(...L.infos.map(i => i.crown)) + 9, lines = [0];
+  while (lines.at(-1) < top) lines.push(lines.at(-1) + ROW * (.82 + .36 * R0()));
+  const rowsOf = i => {
+    const fit = (a, b, n) => Array.from({ length: n + 1 }, (_, k) => a + (b - a) * k / n);
+    const upto = z => { const r = lines.filter(v => v > i.base + 1.4 && v < z - 1.4); return [i.base, ...r, z]; };
+    return i.p.kind === 'tower' ? [...upto(i.zb), ...fit(i.zb, i.zb + PH, 3).slice(1), i.zb + PH + MH] : upto(i.crown + 2);
+  };
+  // frames around doors and windows
+  const special = [], put = (ax, s, c, poly) => special.push({ ax, s, c, poly });
+  for (const o of doc.features) {
+    if (o.kind === 'opening') {
+      const a = openingAt(L, o); if (!a) continue; const { f, z0, z1 } = a, m = f.mid + o.u, r = o.w / 2, add = p => put(f.ax, f.s, f.c, p);
+      if (o.arch) {
+        const n = Math.max(5, Math.round(r * 2.1)), sp = Math.max(z0 + .5, z1 - r), k = (z1 - sp) / r, ro = r + Math.min(2.6, 1.2 + r * .35), at = (R, q) => [m + R * Math.cos(q), sp + R * k * Math.sin(q)];
+        for (let j = 0; j < n; j++) { const p = Math.PI * j / n, q = Math.PI * (j + 1) / n; add([at(r - .5, q), at(r - .5, p), at(ro, p), at(ro, (p + q) / 2), at(ro, q)]); }
+      } else { add(rect(m - r - 1.5, m + r + 1.5, z1, z1 + 1.9)); if (z0 > a.h.base + 2 && o.z !== 'deck') add(rect(m - r - 1.1, m + r + 1.1, z0 - 1.5, z0)); }
+    } else {
+      const a = ladderAt(L, o); if (!a) continue; const f = a.f, m = f.mid + o.u, q = rect(m - LW / 2 - 1.5, m + LW / 2 + 1.5, a.top + 3.6, a.h.zb + PH);
+      put(f.ax, f.s, f.c, q); put(f.ax, -f.s, f.c - f.s * W, q);
+    }
+  }
+  const joints = []; let count = 0;
+  for (const [key, pl] of planes) {
+    const info = L.parts.get(pl.part), R = rng(hash(key + seed)), rnd = (a, b) => a + (b - a) * R(), Z = rowsOf(info);
+    const reg = T(T(new CrossSection(pl.tris)).simplify(.002)); if (reg.area() < .5) continue;
+    const bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1], polys = reg.toPolygons();
+    const spans = z => {                                            // where a row crosses the wall
+      const x = []; for (const p of polys) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[1] > z) !== (b[1] > z)) x.push(a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1])); }
+      x.sort((a, b) => a - b); const s = []; for (let i = 0; i + 1 < x.length; i += 2) if (x[i + 1] - x[i] > .3) s.push([x[i], x[i + 1]]); return s;
+    };
+    const stone = poly => {
+      const b = inset(poly, GB / 2), t = inset(poly, GT / 2); if (!b || !t) return null; const w0 = rnd(.02, .2); count++;
+      return T(Manifold.hull([...b.map(q => [q[0], q[1], -D - .2]), ...t.map(q => [q[0] + rnd(-JIT, JIT), q[1] + rnd(-JIT, JIT), -Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07)))])]));
+    };
+    let S = [];
+    for (let i = 0; i + 1 < Z.length; i++) {
+      let z0 = Z[i], z1 = Z[i + 1]; if (z1 <= lo + .01 || z0 >= hi - .01) continue;
+      const sp = spans((Math.max(z0, lo) + Math.min(z1, hi)) / 2);
+      if (z0 <= lo + .01) z0 = lo - 2; if (z1 >= hi - .01) z1 = hi + 2;      // no joint along the wall's own edges
+      sp.forEach(([a, b], j) => {
+        const n = Math.max(1, Math.round((b - a) / LEN)), f = Array.from({ length: n }, () => rnd(.65, 1.35));
+        if (n > 1) { const k = (i + pl.ax) % 2; f[0] = k ? 1.3 : .72; f[n - 1] = k ? 1.3 : .72; }     // long and short corner stones take turns
+        const tot = f.reduce((x, y) => x + y), u = [a]; for (const v of f) u.push(u.at(-1) + v / tot * (b - a));
+        u[0] -= j ? Math.min(3, (a - sp[j - 1][1]) / 2) : 3; u[n] += j < sp.length - 1 ? Math.min(3, (sp[j + 1][0] - b) / 2) : 3;
+        for (let k = 0; k < n; k++) { const m = stone(rect(u[k], u[k + 1], z0, z1)); if (m) S.push(m); }
+      });
+    }
+    if (!S.length) continue;
+    const sp = special.filter(q => q.ax === pl.ax && q.s === pl.s && Math.abs(q.c - pl.c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly);
+    let set = T(Manifold.union(S));
+    if (sp.length) {
+      const hole = T(T(T(CrossSection.union(sp.map(p => T(new CrossSection([p]))))).offset(GB / 2, 'Miter')).extrude(9));
+      set = T(T(set.subtract(T(hole.translate([0, 0, -5])))).add(T(Manifold.union(sp.map(stone).filter(Boolean)))));
+    }
+    const cut = T(T(T(reg.extrude(D + .2)).translate([0, 0, -D])).subtract(set)), m = new Array(16).fill(0);
+    m[1 - pl.ax] = 1; m[6] = 1; m[8 + pl.ax] = pl.s; m[12 + pl.ax] = pl.c; m[15] = 1;
+    joints.push(tag(T(cut.transform(m)), pl.part, 'joint'));
+  }
+  return joints.length ? T(Manifold.union(joints)) : null;
+}

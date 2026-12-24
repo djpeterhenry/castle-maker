@@ -1,0 +1,200 @@
+// Parts list -> one watertight solid, using Manifold (the engine the original Python scripts use)
+import { W, P, PH, MH, FL, WT, PT, F, RO, RE, RT, LS, LO, LW, layout, sideOf, sideRect, grow, overlap, hits, openingAt, ladderAt } from './layout.js';
+import { carve } from './stone.js';
+
+export function makeBuilder(M3) {
+  const { Manifold, CrossSection } = M3;
+  let bin = [], tags = new Map();
+  const T = m => (bin.push(m), m);                                 // everything made here is freed after the build
+  const tag = (m, part, mat) => { const o = T(m.asOriginal()); tags.set(o.originalID(), { part, mat }); return o; };
+  const box = (r, z0, z1) => T(T(Manifold.cube([r.x1 - r.x0, r.y1 - r.y0, z1 - z0])).translate([r.x0, r.y0, z0]));
+  const sum = a => a.length === 1 ? a[0] : T(Manifold.union(a));
+  const less = (a, b) => b.length ? T(Manifold.difference([a, ...b])) : a;
+  /** polygon in (a,b) extruded along c; axes given as unit columns, so any wall direction works */
+  function prism(poly, len, A, B, C, O) {
+    const e = T(T(new CrossSection([poly])).extrude(len));
+    return T(e.transform([...A, 0, ...B, 0, ...C, 0, ...O, 1]));
+  }
+  /** (n,z) polygon swept from u0 to u1 along a side; n = distance outward from the wall */
+  function sweep(f, poly, u0, u1) {
+    const N = [0, 0, 0], U = [0, 0, 0], O = [0, 0, 0];
+    N[f.ax] = f.s; U[1 - f.ax] = 1; O[f.ax] = f.c; O[1 - f.ax] = f.mid + u0;
+    return prism(ccw(poly), u1 - u0, N, [0, 0, 1], U, O);
+  }
+  /** (u,z) polygon pushed from n0 to n1 outward through a side */
+  function punch(f, poly, n0, n1) {
+    const N = [0, 0, 0], U = [0, 0, 0], O = [0, 0, 0];
+    N[f.ax] = f.s; U[1 - f.ax] = 1; O[1 - f.ax] = f.mid; O[f.ax] = f.c + f.s * n0;
+    return prism(ccw(poly), n1 - n0, U, [0, 0, 1], N, O);
+  }
+
+  function shell(i, L) {                                           // solid outside, before anything is hollowed out
+    const id = i.p.id, out = [], b = i.body, z0 = i.base ? i.base - .3 : 0;
+    if (i.p.kind === 'tower') {
+      out.push(tag(box(b, z0, i.deck), id, 'wall'), tag(box(i.top, i.zb, i.deck), id, 'wall'));
+      if (L.slope && i.p.overhang > 0) {
+        const o = Math.min(i.p.overhang, i.zb - i.base - 1);
+        out.push(tag(T(Manifold.hull([box(b, i.zb - o, i.zb), box(i.top, i.zb - .01, i.zb)])), id, 'slope'));
+      }
+    } else if (i.p.kind === 'house') {
+      const f = sideOf(b, i.p.ridge === 'x' ? 'E' : 'N'), h = i.half, w = h + RO, e = i.eave, r = i.p.height, l = f.len;
+      const g = sideOf(b, i.p.ridge === 'x' ? 'N' : 'E');           // sweep along the ridge; n runs across it
+      const c = -h;                                                // n of the ridge, measured from that wall
+      out.push(tag(sweep(g, [[c - h, z0], [c + h, z0], [c + h, i.z1 - 1], [c, r - 1], [c - h, i.z1 - 1]], -g.len / 2, g.len / 2), id, 'wall'));
+      const q = 1;                                                 // vertical edge of the eaves
+      const top = [[c - w, e], [c, r], [c + w, e], [c + w, e - q]], under = [[c + w - RT + 1, e - q], [c, r - RT], [c - w + RT - 1, e - q], [c - w, e - q]];
+      out.push(tag(sweep(g, [...top, ...under], -g.len / 2 - RE, g.len / 2 + RE), id, 'roof'));
+    } else {
+      const f = i.f, d = i.p.d, t = i.crown, u0 = i.p.u - i.p.w / 2, u1 = i.p.u + i.p.w / 2, lz = n => t - LS * n;
+      out.push(tag(sweep(f, [[-1, z0], [d, z0], [d, lz(d) - .6], [-1, lz(-1) - .6]], u0, u1), id, 'wall'));
+      out.push(tag(sweep(f, [[-1, lz(-1)], [-1, lz(-1) - 1.5], [d + LO, lz(d + LO) - 1.5], [d + LO, lz(d + LO)]], u0 - RE, u1 + RE), id, 'roof'));
+    }
+    for (const j of L.infos) {                                     // close the slot under a neighbor's overhang
+      if (j === i || j.p.kind !== 'tower' || !hits(b, grow(j.top, .05), -.01)) continue;
+      const o = overlap(b, j.body), ax = o.x <= 0 && o.y > 1 ? 0 : o.y <= 0 && o.x > 1 ? 1 : -1;
+      if (ax < 0 || j.base > i.base || j.zb <= i.base) continue;
+      const r = { ...b }, lo = ax ? 'y0' : 'x0', hi = ax ? 'y1' : 'x1';
+      if (b[lo] >= j.body[hi]) { r[hi] = b[lo] + 1; r[lo] = j.body[hi] - 1; } else { r[lo] = b[hi] - 1; r[hi] = j.body[lo] + 1; }
+      out.push(tag(box(r, z0, Math.min(j.zb + 1, i.p.kind === 'leanto' ? i.z1 - 1 : i.z1 - 1)), id, 'wall'));
+    }
+    return out;
+  }
+
+  function parapet(i, L) {
+    const id = i.p.id, t = i.top, zt = i.zb + PH, cuts = [], block = [];
+    for (const j of L.infos) {
+      if (j === i) continue;
+      if (j.z1 > i.deck + 1 && j.base < zt) { cuts.push(box(j.body, i.deck - .5, 1 + Math.max(j.z1, i.crown))); block.push(j.body); }
+      if (j.p.kind === 'tower' && i.deck <= j.deck + 2 && i.crown > j.deck + .1) {      // walkways run into each other
+        const a = grow(j.top, -W); if (a.x1 - a.x0 < .5 || a.y1 - a.y0 < .5) continue;
+        cuts.push(box(a, j.deck, j.crown + 3)); block.push(a);
+      }
+    }
+    const ring = [T(tag(box(t, i.deck - .5, zt), id, 'wall').subtract(tag(box(grow(t, -W), i.deck, zt + 1), id, 'wall')))];
+    for (let a = 0; a < i.p.nx; a++) for (let b = 0; b < i.p.ny; b++) {
+      if (a && b && a < i.p.nx - 1 && b < i.p.ny - 1) continue;
+      const r = { x0: t.x0 + a * P, y0: t.y0 + b * P }; r.x1 = r.x0 + W; r.y1 = r.y0 + W;
+      if (!block.some(q => hits(r, q))) ring.push(tag(box(r, zt - .5, zt + MH), id, 'wall'));
+    }
+    return less(sum(ring), cuts.map(c => tag(c, id, 'wall')));
+  }
+
+  /** hollow rooms, the hatches between them, and the ladders built onto their walls */
+  function rooms(i, L) {
+    const id = i.p.id, air = [], wood = [], block = [], b = i.body, z0 = i.base ? i.base : -1;
+    const room = (inset, lo, hi, posts) => {
+      const r = grow(b, -inset), w = r.x1 - r.x0, d = r.y1 - r.y0; if (w < 3 || d < 3 || hi - lo < 3) return null;
+      let m = box(r, lo, hi);
+      if (posts && w > 2 * PT + 2 && d > 2 * PT + 2) {
+        const c = []; for (const x of [r.x0 - 1, r.x1 - PT]) for (const y of [r.y0 - 1, r.y1 - PT]) c.push(box({ x0: x, x1: x + PT + 1, y0: y, y1: y + PT + 1 }, -9, hi + 1));
+        m = less(m, c);
+      }
+      air.push(m); return r;
+    };
+    const climb = (r, side, to, deep) => {                          // hatch through the floor at 'to' + a ladder up that wall
+      const f = sideOf(r, side), depth = sideOf(r, side === 'N' || side === 'S' ? 'E' : 'N').len;
+      const w = Math.min(6, f.len - 2 * PT); if (w < 3 || depth < 5) return;
+      air.push(box(sideRect(f, -w / 2, w / 2, -Math.min(deep, depth - 1), 0), to - F - 1, to + .5));
+      const h = w / 2 + (w < 6 || f.len < 2 * PT + 6.5 ? .2 : 0), z = i.base, H = to + 1 - z, n = Math.max(2, Math.round(H / 3.3)), s = H / n;
+      wood.push(box(sideRect(f, -h, h, -.8, .3), z, to + 1));
+      for (let k = 0; k < n; k++) wood.push(box(sideRect(f, -h, h, -2.2, .3), z + (k + .5) * s - .55, z + (k + .5) * s + .55));
+    };
+    if (i.p.kind === 'tower') {
+      const r = room(WT, z0, i.deck - F, true);
+      if (r) { if (i.p.hatch) climb(r, i.p.hatch, i.deck, 6); if (i.base || Math.min(r.x1 - r.x0, r.y1 - r.y0) < 15) block.push([grow(b, -1.5), z0, i.deck - 1]); }
+    } else if (i.p.kind === 'house') {
+      if (i.floor !== null) {
+        const r = room(WT, z0, i.floor - F, true), up = room(2.5, i.floor, i.ceil, false);
+        if (r && i.p.hatch) climb(r, i.p.hatch, i.floor, 4.4);
+        if (r && i.base) block.push([grow(b, -1.5), z0, i.floor - 1]);
+        if (up) block.push([grow(b, -1.5), i.floor + .3, i.ceil + 1]);
+      } else { const r = room(WT, z0, i.ceil, true); if (r && i.base) block.push([grow(b, -1.5), z0, i.ceil + 1]); }
+    } else {
+      const f = i.f, d = i.p.d - WT, w = i.p.w / 2 - WT, h = i.host, cap = h.p.kind === 'house' ? (h.floor ?? h.ceil + F) - F : h.deck - F;
+      const lz = n => Math.min(cap, i.crown - LS * n - 2.2);
+      if (d > 1 && w > 1.5 && lz(d) > i.base + 3) air.push(sweep(f, [[-WT - .5, z0], [d, z0], [d, lz(d)], [0, lz(0)], [-WT - .5, lz(0)]], i.p.u - w, i.p.u + w));
+    }
+    return { air: air.map(a => tag(a, id, 'inner')), wood: wood.map(a => tag(a, id, 'wood')), block };
+  }
+
+  function opening(o, L) {
+    const a = openingAt(L, o); if (!a) return null;
+    const { f, z0, z1, u0, u1 } = a; let reach = 1.5;
+    const r = sideRect(f, u0, u1, 0, 5.4), len = q => f.ax ? (f.s > 0 ? q.y0 - f.c : f.c - q.y1) : (f.s > 0 ? q.x0 - f.c : f.c - q.x1);
+    for (const j of L.infos) if (j !== a.h && j !== a.h.host && hits(r, j.body) && j.z1 > z0 + 1 && j.base < z1 - 1) reach = Math.max(reach, len(j.body) + WT + .5);
+    const lo = z0 < .01 ? -1 : z0, R = o.w / 2, sp = Math.max(z0 + .5, z1 - R), poly = [[u0, lo], [u1, lo]];
+    if (o.arch) for (let k = 0; k <= 24; k++) { const q = Math.PI * k / 24; poly.push([o.u + R * Math.cos(q), sp + (z1 - sp) * Math.sin(q)]); } else poly.push([u1, z1], [u0, z1]);
+    return tag(punch(f, poly, -WT - .5, reach), a.h.p.id, 'inner');
+  }
+
+  function ladder(o, L) {                                           // treads on a solid back, so it prints
+    const a = ladderAt(L, o); if (!a) return null;
+    const { h, f, foot, run, top } = a, id = h.p.id, u0 = o.u - LW / 2, u1 = o.u + LW / 2, th = 1.3;
+    const pa = [run - .6, foot - (foot ? .3 : 0)], pb = [-.6, top], l = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    const un = (pb[0] - pa[0]) / l, uz = (pb[1] - pa[1]) / l, nn = -uz * th, nz = un * th;      // backing sits on the wall side
+    const wood = [sweep(f, [pa, [pa[0] + nn, pa[1] + nz], [pb[0] + nn, pb[1] + nz], pb], u0, u1)], n = Math.max(2, Math.round((top - foot) / 3.15));
+    for (let k = 0; k < n; k++) { const s = l * (k + .5) / n, cn = pa[0] + un * s, cz = pa[1] + uz * s; wood.push(box(sideRect(f, u0, u1, cn - .7, cn + 1.2), cz - .55, cz + .55)); }
+    return {
+      wood: wood.map(m => tag(m, id, 'wood')),
+      cut: tag(box(sideRect(f, u0, u1, -W - 1, 1), top, top + 3.6), id, 'inner'),
+      clear: box(sideRect(f, u0 - .3, u1 + .3, -.5, run + 2.2), foot + .01, top + 3.6),
+    };
+  }
+
+  /** Build the castle. Returns plain data (no engine objects), safe to post between threads. */
+  function build(doc, { stone = false, keep = false } = {}) {
+    bin = []; tags = new Map();
+    const t0 = Date.now(), L = layout(doc), warnings = []; L.slope = !!doc.style.slope;
+    if (!L.infos.length) return null;
+    const solids = [], airs = [], wood = [], cuts = [], blockers = [];
+    L.infos.forEach((i, n) => {
+      solids.push(...shell(i, L)); if (i.p.kind === 'tower') solids.push(parapet(i, L));
+      const r = rooms(i, L);
+      const over = L.infos.filter((j, m) => j !== i && j.p.kind !== 'leanto' && j !== i.host && hits(i.body, j.body) && (j.z1 > i.z1 + .01 || (Math.abs(j.z1 - i.z1) <= .01 && m < n)))
+        .map(j => box(j.body, j.base ? j.base - .3 : -5, j.z1));    // a taller part keeps its own walls
+      for (const a of r.air) airs.push(less(a, over));
+      wood.push(...r.wood); for (const [q, lo, hi] of r.block) blockers.push(box(q, lo, hi));
+    });
+    for (const o of doc.features) {
+      if (o.kind === 'opening') { const c = opening(o, L); if (c) cuts.push(c); else warnings.push({ id: o.id, text: `${o.name || 'Door'}: there is no deck on that side, so it is left out` }); }
+      else { const c = ladder(o, L); if (c) { wood.push(...c.wood); cuts.push(c.cut); } }
+    }
+    let out = less(sum(solids), [...airs, ...cuts]);
+    const w = wood.length ? T(sum(wood).trimByPlane([0, 0, 1], 0)) : null;
+    let m = w ? T(out.add(w)) : out;
+    if (stone) { const j = carve(M3, T, tag, m, tags, doc, L); if (j) m = less(m, [w ? T(j.subtract(w)) : j]); }
+    m = T(m.trimByPlane([0, 0, 1], 0)); if (stone) m = T(m.simplify(.004));
+    let pieces = 1;
+    const ps = m.decompose().map(T);
+    if (ps.length > 1) { const big = ps.filter(p => p.volume() > .5); pieces = big.length; if (big.length < ps.length) m = sum(big); }
+    const g = m.getMesh(), bb = m.boundingBox(), nt = g.triVerts.length / 3, face = new Uint16Array(nt), list = [], seen = new Map();
+    for (let r = 0; r < g.runOriginalID.length; r++) {
+      const t = tags.get(g.runOriginalID[r]) || { part: null, mat: 'wall' }, k = t.part + '|' + t.mat;
+      if (!seen.has(k)) { seen.set(k, list.length); list.push(t); }
+      face.fill(seen.get(k), g.runIndex[r] / 3, g.runIndex[r + 1] / 3);
+    }
+    const res = {
+      mesh: { pos: strip(g), tri: g.triVerts, face, tags: list }, pieces, warnings, volume: m.volume(), status: String(m.status()),
+      min: [...bb.min], max: [...bb.max], blockers: blockers.map(b => { const q = b.getMesh(); return { pos: strip(q), tri: q.triVerts }; }),
+    };
+    if (keep) res.manifold = m.translate([0, 0, 0]);
+    for (const b of bin) b.delete(); bin = [];
+    res.ms = Date.now() - t0; return res;
+  }
+  return { build };
+}
+const strip = g => { if (g.numProp === 3) return g.vertProperties; const n = g.vertProperties.length / g.numProp, o = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) o[i * 3 + k] = g.vertProperties[i * g.numProp + k]; return o; };
+export function ccw(p) { let a = 0; p.forEach((q, i) => { const r = p[(i + 1) % p.length]; a += q[0] * r[1] - r[0] * q[1]; }); return a < 0 ? [...p].reverse() : p; }
+/** join vertices at the same spot, as a slicer reading the file would */
+export function weld(mesh) {
+  const at = new Map(), pos = [], map = new Uint32Array(mesh.pos.length / 3), tri = [];
+  for (let i = 0; i < map.length; i++) { const v = [0, 1, 2].map(k => Math.fround(mesh.pos[i * 3 + k])), key = v.join(); if (!at.has(key)) { at.set(key, pos.length / 3); pos.push(...v); } map[i] = at.get(key); }
+  for (let i = 0; i < mesh.tri.length; i += 3) { const a = map[mesh.tri[i]], b = map[mesh.tri[i + 1]], c = map[mesh.tri[i + 2]]; if (a !== b && b !== c && a !== c) tri.push(a, b, c); }
+  return { pos: Float32Array.from(pos), tri: Uint32Array.from(tri) };
+}
+/** edges not shared by exactly one triangle each way; 0 = watertight */
+export function openEdges({ tri }) {
+  const e = new Map(); let bad = 0;
+  for (let i = 0; i < tri.length; i += 3) for (let k = 0; k < 3; k++) { const a = tri[i + k], b = tri[i + (k + 1) % 3], key = a < b ? a * 4294967 + b : b * 4294967 + a; e.set(key, (e.get(key) || 0) + (a < b ? 1 : -1)); }
+  for (const v of e.values()) if (v) bad++; return bad;
+}

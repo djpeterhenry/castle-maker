@@ -1,0 +1,100 @@
+// The castle as a list of parts, and the numbers worked out from it. No 3D engine needed here.
+// Units are mm at 100%. x = east, y = north, z = up. A part's x,y is the low corner of its walls.
+//
+// parts:    tower  {x,y,base,nx,ny,overhang,deck,hatch}          battlements on top; nx,ny = blocks per side
+//           house  {x,y,base,w,d,height,ridge,floor,hatch}       gabled roof; height = top of the ridge
+//           leanto {host,side,u,w,d,h}                           low sloped roof against another part
+// features: opening {host,side,u,z,w,h,arch}                     z above the host's base, or 'deck'
+//           ladder  {host,side,u}                                from the deck (or ground) below up to a tower's deck
+// u is the distance from the middle of that side, along +x or +y.
+
+export const W = 3.2, P = 6;                  // battlement block, spacing (so every gap is 2.8)
+export const PH = 8.2, MH = 3, FL = 2.4;      // parapet height, block height, deck slab thickness
+export const WT = 2.6, PT = 3, F = 2.6;       // wall, corner post, thickness from ceiling to floor above
+export const RO = 2, RE = .8, RT = 2;         // roof: eave overhang, gable overhang, thickness
+export const LS = .64, LO = 3.2;              // lean-to: slope, eave overhang
+export const LW = 5.2, LRUN = .322;           // ladder: width, run per mm of rise
+export const SIDES = ['N', 'E', 'S', 'W'];
+export const OPP = { N: 'S', S: 'N', E: 'W', W: 'E' };
+export const topLen = n => (n - 1) * P + W;
+export const clone = o => JSON.parse(JSON.stringify(o));
+
+/** rect + side -> wall frame: ax = axis of the normal, s = its sign, c = plane, mid/len along the wall */
+export function sideOf(r, side) {
+  const ax = side === 'E' || side === 'W' ? 0 : 1, s = side === 'E' || side === 'N' ? 1 : -1;
+  const lo = ax ? r.x0 : r.y0, hi = ax ? r.x1 : r.y1;
+  return { ax, s, c: ax ? (s > 0 ? r.y1 : r.y0) : (s > 0 ? r.x1 : r.x0), mid: (lo + hi) / 2, len: hi - lo };
+}
+/** rect covering u0..u1 along a side and n0..n1 outward from it */
+export function sideRect(f, u0, u1, n0, n1) {
+  const a = f.c + f.s * n0, b = f.c + f.s * n1, lo = Math.min(a, b), hi = Math.max(a, b);
+  return f.ax ? { x0: f.mid + u0, x1: f.mid + u1, y0: lo, y1: hi } : { x0: lo, x1: hi, y0: f.mid + u0, y1: f.mid + u1 };
+}
+export const grow = (r, d) => ({ x0: r.x0 - d, x1: r.x1 + d, y0: r.y0 - d, y1: r.y1 + d });
+export const overlap = (a, b) => ({ x: Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), y: Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) });
+export const hits = (a, b, e = .05) => { const o = overlap(a, b); return o.x > e && o.y > e; };
+export const inside = (a, b, e = .01) => a.x0 >= b.x0 - e && a.x1 <= b.x1 + e && a.y0 >= b.y0 - e && a.y1 <= b.y1 + e;
+
+/** Work out every part's footprint and levels. Returns {parts: Map id -> info, warnings: [{id,text}]} */
+export function layout(doc) {
+  const parts = new Map(), warnings = [];
+  for (const p of doc.parts) {
+    if (p.kind === 'tower') {
+      const tw = topLen(p.nx), td = topLen(p.ny), o = p.overhang;
+      const body = { x0: p.x, x1: p.x + tw - 2 * o, y0: p.y, y1: p.y + td - 2 * o };
+      parts.set(p.id, { p, body, top: grow(body, o), base: p.base || 0, deck: p.deck, zb: p.deck - FL, z1: p.deck, crown: p.deck - FL + PH + MH });
+    } else if (p.kind === 'house') {
+      const body = { x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.d };
+      const half = (p.ridge === 'x' ? p.d : p.w) / 2, eave = p.height - half - RO;      // 45 degree roof
+      parts.set(p.id, { p, body, top: grow(body, RO), base: p.base || 0, eave, half, z1: eave + RO, crown: p.height });
+    }
+  }
+  for (const p of doc.parts) if (p.kind === 'leanto') {
+    const h = parts.get(p.host); if (!h) continue;
+    const f = sideOf(h.body, p.side);
+    const body = sideRect(f, p.u - p.w / 2, p.u + p.w / 2, 0, p.d);
+    parts.set(p.id, { p, body, top: body, base: h.base, f, host: h, z1: h.base + p.h - LS * p.d, crown: h.base + p.h });
+  }
+  const infos = [...parts.values()];
+  for (const i of infos) if (i.p.kind === 'house') {
+    i.floor = null;
+    if (i.p.floor === 'deck') {                                   // upper room level with the deck next door
+      const d = infos.filter(j => j.p.kind === 'tower' && j !== i && hits(grow(i.body, .5), j.top) && j.deck > i.base + 8 && j.deck < i.z1 - 9);
+      if (d.length) i.floor = Math.max(...d.map(j => j.deck));
+    } else if (typeof i.p.floor === 'number') i.floor = i.base + i.p.floor;
+    i.ceil = Math.max((i.floor ?? i.base) + 8, i.z1 - 10.4);
+  }
+  return { parts, infos, warnings };
+}
+
+/** Highest open deck under a point, or null */
+export function deckAt(L, x, y, below = 1e9, skip = null) {
+  const q = { x0: x - .1, x1: x + .1, y0: y - .1, y1: y + .1 }; let best = null;
+  for (const j of L.infos) if (j !== skip && j.p.kind === 'tower' && j.deck < below && inside(q, j.top) && (best === null || j.deck > best)) best = j.deck;
+  return best;
+}
+
+/** Where an opening is: wall frame, z0..z1, u range. null when it wants a deck and there is none. */
+export function openingAt(L, o) {
+  const h = L.parts.get(o.host); if (!h) return null;
+  const f = sideOf(h.body, o.side); let z0;
+  if (o.z === 'deck') {
+    const r = sideRect(f, o.u - .1, o.u + .1, W + .3, W + .5);
+    z0 = deckAt(L, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, h.crown, h);
+    if (z0 === null || z0 < h.base) return null;
+  } else z0 = h.base + o.z;
+  return { h, f, z0, z1: z0 + o.h, u0: o.u - o.w / 2, u1: o.u + o.w / 2 };
+}
+
+/** Where a ladder stands: top at the tower's deck, foot on whatever deck (or ground) is below */
+export function ladderAt(L, o) {
+  const h = L.parts.get(o.host); if (!h || h.p.kind !== 'tower') return null;
+  const f = sideOf(h.top, o.side); let foot = 0, run = 0;
+  for (let k = 0; k < 4; k++) {                                   // the foot moves out as the climb gets longer
+    run = (h.deck - foot + .3) * LRUN;
+    const r = sideRect(f, o.u - .1, o.u + .1, run - .7, run - .5);
+    const z = deckAt(L, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, h.deck - 1, h) ?? 0;
+    if (z === foot) break; foot = z;
+  }
+  return { h, f, foot, run, top: h.deck };
+}
