@@ -37,6 +37,10 @@ export function makeBuilder(M3) {
         const o = Math.min(i.p.overhang, i.zb - i.base - 1);
         out.push(tag(T(Manifold.hull([box(b, i.zb - o, i.zb), box(i.top, i.zb - .01, i.zb)])), id, 'slope'));
       }
+    } else if (i.p.kind === 'house' && i.p.ridge === 'peak') {
+      const h = i.half, e = i.eave, t = i.top, a = { x0: b.x0 + h, x1: b.x1 - h, y0: b.y0 + h, y1: b.y1 - h };
+      out.push(tag(box(b, z0, i.z1 - 1), id, 'wall'));
+      out.push(tag(T(Manifold.hull([...[e - 1, e].flatMap(z => [[t.x0, t.y0, z], [t.x1, t.y0, z], [t.x0, t.y1, z], [t.x1, t.y1, z]]), [a.x0, a.y0, i.crown], [a.x1, a.y1, i.crown]])), id, 'roof'));
     } else if (i.p.kind === 'house') {
       const f = sideOf(b, i.p.ridge === 'x' ? 'E' : 'N'), h = i.half, w = h + RO, e = i.eave, r = i.p.height, l = f.len;
       const g = sideOf(b, i.p.ridge === 'x' ? 'N' : 'E');           // sweep along the ridge; n runs across it

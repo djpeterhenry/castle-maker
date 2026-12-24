@@ -4,7 +4,7 @@
 // base is 0 for the ground, or the id of the tower whose deck the part stands on.
 //
 // parts:    tower  {x,y,base,nx,ny,overhang,deck,hatch}          battlements on top; nx,ny = blocks per side
-//           house  {x,y,base,w,d,height,ridge,floor,hatch}       gabled roof; height = top of the ridge
+//           house  {x,y,base,w,d,height,ridge,floor,hatch}       ridge 'x'|'y' = gabled roof, 'peak' = sloped on all four sides; height = its top
 //           yard   {x,y,w,d,h}                                   thin courtyard floor that joins separate parts
 //           leanto {host,side,u,w,d,h}                           low sloped roof against another part
 // features: opening {host,side,u,z,w,h,arch}                     z above the host's base, or 'deck'
@@ -49,7 +49,7 @@ export function layout(doc) {
       parts.set(p.id, { p, body, top: grow(body, o), base: baseOf(p), deck: p.deck, zb: p.deck - FL, z1: p.deck, crown: p.deck - FL + PH + MH });
     } else if (p.kind === 'house') {
       const body = { x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.d };
-      const half = (p.ridge === 'x' ? p.d : p.w) / 2, eave = p.height - half - RO;      // 45 degree roof
+      const half = (p.ridge === 'peak' ? Math.min(p.w, p.d) : p.ridge === 'x' ? p.d : p.w) / 2, eave = p.height - half - RO;      // 45 degree roof
       parts.set(p.id, { p, body, top: grow(body, RO), base: baseOf(p), eave, half, z1: eave + RO, crown: p.height });
     }
   }
