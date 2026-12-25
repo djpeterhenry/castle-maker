@@ -214,6 +214,34 @@ export function eltz() {
   return d;
 }
 
+/** One of Edward I's castles in Wales, begun in 1283: a low outer wall close around a high inner one, with a huge gatehouse to the east */
+export function harlech() {
+  const d = start('Harlech Castle', true), low = 12, wall = 38, high = 54;
+  // inner ward: 16 x 15 blocks, five blocks in from the outer wall
+  const g = 5, X0 = g * P, Y0 = g * P, X1 = X0 + topLen(16), Y1 = Y0 + topLen(15), my = (Y0 + Y1) / 2;
+  tower(d, 'west', 'West wall', g, g + 1, 3, 13, wall, 1.6); tower(d, 'east', 'East wall', g + 13, g + 1, 3, 13, wall, 1.6);
+  tower(d, 'south', 'South wall', g + 1, g, 14, 3, wall, 1.6); tower(d, 'north', 'North wall', g + 1, g + 12, 14, 3, wall, 1.6);
+  for (const [id, name, x, y, out] of [['sw', 'Southwest tower', X0 + 6, Y0 + 6, 'SW'], ['nw', 'Northwest tower', X0 + 6, Y1 - 6, 'NW'], ['se', 'Southeast tower', X1 - 6, Y0 + 6, 'SE'], ['ne', 'Northeast tower', X1 - 6, Y1 - 6, 'NE']]) {
+    drum(d, id, name, x, y, 5, high, 1.6); for (const s of out) { open(d, id, s, 0, 18, 2.2, 8, false, 'Arrow slit'); open(d, id, s, 0, 37, 3, 6); }
+    if (id[1] === 'w') drum(d, id + 't', 'Stair turret', x + 6, y + (id === 'sw' ? 6 : -6), 3, 65);       // the two seaward towers carry a stair turret
+  }
+  // the gatehouse: round towers either side of the gate, a big block behind, stair turrets at its inner corners
+  tower(d, 'gate', 'Gatehouse', g + 9, g + 3, 7, 9, 56, 1); for (const [k, q] of [['g1', -1], ['g2', 1]]) { drum(d, k, 'Gate tower', X1 - 2, my + q * 15.5, 4, 56, 1); for (const z of [16, 36]) open(d, k, 'E', 0, z, 2.6, 7); }
+  drum(d, 'st1', 'Gate stair turret', g * P + 9 * P + 2, my - 24, 3, 68); drum(d, 'st2', 'Gate stair turret', g * P + 9 * P + 2, my + 24, 3, 68);
+  open(d, 'gate', 'E', 0, 0, 8.5, 17, true, 'Gate'); open(d, 'gate', 'W', 0, 0, 8.5, 17, true, 'Gate'); open(d, 'gate', 'E', 0, 32, 4.5, 9); row(d, 'gate', 'W', [-14, -5, 5, 14], 36, 4, 9); row(d, 'gate', 'W', [-14, 14], 21, 4, 8);
+  // buildings along the inside of the walls
+  add(d, { id: 'hall', kind: 'leanto', name: 'Great hall', host: 'west', side: 'E', u: -8, w: 38, d: 14, h: 27 }); add(d, { id: 'chapel', kind: 'leanto', name: 'Chapel', host: 'north', side: 'S', u: -4, w: 26, d: 12, h: 25 }); add(d, { id: 'kitchen', kind: 'leanto', name: 'Kitchen', host: 'south', side: 'N', u: -4, w: 26, d: 12, h: 23 });
+  row(d, 'west', 'W', [-22, -10, 2, 14], 17, 3.4, 7); open(d, 'west', 'W', 25, 0, 5, 10, true, 'Postern'); row(d, 'hall', 'E', [-10, 10], 4, 4, 7);
+  // the outer ward
+  const nx = 26, ny = 25, A = topLen(nx), B = topLen(ny);
+  tower(d, 'ow', 'Outer wall', 0, 1, 3, ny - 2, low); tower(d, 'oe', 'Outer wall', nx - 3, 1, 3, ny - 2, low); tower(d, 'os', 'Outer wall', 1, 0, nx - 2, 3, low); tower(d, 'on', 'Outer wall', 1, ny - 3, nx - 2, 3, low);
+  for (const [x, y, k] of [[9, 9, 1], [A - 9, 9, 2], [9, B - 9, 3], [A - 9, B - 9, 4]]) drum(d, 'o' + k, 'Outer bastion', x, y, 5, low);
+  for (const [k, q] of [['og1', -1], ['og2', 1]]) drum(d, k, 'Outer gate turret', A - 2, my + q * 12, 3, 20); open(d, 'oe', 'E', r2(my - B / 2), 0, 7.5, 8.4, true, 'Outer gate'); open(d, 'oe', 'W', r2(my - B / 2), 0, 7.5, 8.4, true, 'Outer gate');
+  for (const [k, q] of [['ow1', -1], ['ow2', 1]]) drum(d, k, 'Water gate turret', 2, my + 20 + q * 9, 3, 16);
+  yard(d, 'ward', 'Outer ward', 10, 10, A - 20, B - 20, 1.6); yard(d, 'bridge', 'Bridge', A - 8, r2(my - 5), 36, 10, 1.6);
+  return d;
+}
+
 export const FAMOUS = [
   { name: 'White Tower', make: whiteTower, about: 'The keep at the heart of the Tower of London. One turret and the chapel end are round, like the real ones.' },
   { name: 'Bodiam Castle', make: bodiam, about: 'A moated castle in Sussex, England, begun in 1385, with round towers at its corners.' },
@@ -223,4 +251,5 @@ export const FAMOUS = [
   { name: 'Neuschwanstein', make: neuschwanstein, about: 'Ludwig II\'s fairy-tale palace in Bavaria. The bend in its long plan is straightened here.' },
   { name: 'Carcassonne', make: carcassonne, about: 'The Château Comtal, the castle inside the walled city in the south of France.' },
   { name: 'Eltz Castle', make: eltz, about: 'A family castle in a forest valley in Germany. Its crooked houses are squared up here.' },
+  { name: 'Harlech Castle', make: harlech, about: 'One of Edward I\'s castles in Wales, begun in 1283: walls within walls and a massive gatehouse. Its slightly skewed plan is squared up here.' },
 ];
