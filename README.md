@@ -28,6 +28,7 @@ A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) 
 | `src/layout.js` | The parts list and its dimensions: where decks, walls and openings end up |
 | `src/solid.js` | Turns the list into one watertight solid |
 | `src/stone.js` | Carves the walls into stones, sloped overhangs into corbel courses, and roofs into shingles |
+| `src/carvers.js` | Carves several surfaces at once and remembers the ones that have not changed |
 | `src/generate.js` | Random castles from a seed, in four layouts: compact, rambling, courtyard and grand |
 | `src/align.js` | Symmetry, matching, lining up, linked parts and drag guides |
 | `src/original.js` | The wooden castle as a parts list |

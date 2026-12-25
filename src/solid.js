@@ -1,6 +1,6 @@
 // Parts list -> one watertight solid, using Manifold (the engine the original Python scripts use)
 import { W, P, PH, MH, FL, WT, PT, F, RO, RE, RT, LS, LO, LW, layout, circle, sag, sideOf, sideRect, grow, overlap, hits, openingAt, ladderAt } from './layout.js';
-import { carve } from './stone.js';
+import { plan, carveJob, grooves } from './stone.js';
 
 export function makeBuilder(M3) {
   const { Manifold, CrossSection } = M3;
@@ -176,7 +176,9 @@ export function makeBuilder(M3) {
   }
 
   /** Build the castle. Returns plain data (no engine objects), safe to post between threads. */
-  function build(doc, { stone = false, keep = false } = {}) {
+  function build(doc, { stone = false, keep = false } = {}) { const s = start(doc, stone); return s && finish(s, s.jobs.map(j => carveJob(M3, j)), keep); }
+  /** The same in steps: start() makes the plain castle and lists the surfaces to carve, each of which can go to another thread as carveJob(); finish() puts their grooves in. */
+  function start(doc, stone = false) {
     bin = []; tags = new Map();
     const t0 = Date.now(), L = layout(doc), warnings = []; L.slope = !!doc.style.slope;
     if (!L.infos.length) return null;
@@ -195,9 +197,13 @@ export function makeBuilder(M3) {
     }
     let out = less(sum(solids), [...airs, ...cuts]);
     const w = wood.length ? T(sum(wood).trimByPlane([0, 0, 1], 0)) : null;
-    let m = w ? T(out.add(w)) : out;
-    if (stone) { const j = carve(M3, T, tag, m, tags, doc, L); if (j) m = less(m, [w ? T(j.subtract(w)) : j]); }
-    m = T(m.trimByPlane([0, 0, 1], 0)); if (stone) m = T(m.simplify(.004));
+    let m = T((w ? T(out.add(w)) : out).trimByPlane([0, 0, 1], 0));      // before the carving, which only ever takes away
+    return { doc, t0, L, warnings, blockers, stone, out, w, m, bin, tags, jobs: stone ? plan(M3, T, m, tags, doc, L) : [] };
+  }
+  function finish(s, carved = [], keep = false) {
+    bin = s.bin; tags = s.tags; const { t0, warnings, blockers, stone, w } = s; let { m } = s; const cuts = carved.filter(Boolean).map(d => grooves(M3, T, tags, d));
+    if (cuts.length) { const j = T(Manifold.union(cuts)); m = less(m, [w ? T(j.subtract(w)) : j]); }
+    if (stone) m = T(m.simplify(.004));
     let pieces = 1;
     const ps = m.decompose().map(T);
     if (ps.length > 1) { const big = ps.filter(p => p.volume() > .5); pieces = big.length; if (big.length < ps.length) m = sum(big); }
@@ -215,7 +221,7 @@ export function makeBuilder(M3) {
     for (const b of bin) b.delete(); bin = [];
     res.ms = Date.now() - t0; return res;
   }
-  return { build };
+  return { build, start, finish, carveJob: j => carveJob(M3, j) };
 }
 const strip = g => { if (g.numProp === 3) return g.vertProperties; const n = g.vertProperties.length / g.numProp, o = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) o[i * 3 + k] = g.vertProperties[i * g.numProp + k]; return o; };
 export function ccw(p) { let a = 0; p.forEach((q, i) => { const r = p[(i + 1) % p.length]; a += q[0] * r[1] - r[0] * q[1]; }); return a < 0 ? [...p].reverse() : p; }

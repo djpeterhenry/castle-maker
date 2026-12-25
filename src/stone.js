@@ -1,5 +1,9 @@
 // Carves the walls into rows of slightly uneven stones. Joints are cut inward, so sizes don't change.
 // Roofs get overlapping shingles the same way. Ladders, floors and rooms stay smooth.
+//
+// It happens in two steps, so walls can be carved side by side and kept when they have not changed:
+//   plan()     looks at the plain castle and lists the surfaces to carve, each as plain data with a key that says what it looks like
+//   carveJob() turns one of those into the grooves to cut away, using nothing but that data
 import { W, PH, MH, FL, LW, circle, sideOf, openingAt, ladderAt } from './layout.js';
 const D = .5, GT = .72, GB = .34;             // joint depth, width at the face, width at the bottom
 const JIT = .13, LEN = 4.3, ROW = 2.87;       // corner wobble, typical stone length, row height
@@ -22,8 +26,8 @@ const rect = (a, b, c, d) => [[a, c], [b, c], [b, d], [a, d]];
 /** one outline from a face's triangles. On a slant they can miss each other by a hair, which would leave a thin ridge, so those seams are closed */
 const joined = (M3, T, tris) => T(T(T(T(new M3.CrossSection(tris)).offset(.01, 'Miter')).offset(-.01, 'Miter')).simplify(.002));
 
-export function carve(M3, T, tag, solid, tags, doc, L) {
-  const { Manifold, CrossSection } = M3, seed = doc.style.seed || 1;
+export function plan(M3, T, solid, tags, doc, L) {
+  const seed = doc.style.seed || 1, jobs = [];
   // every flat, upright wall face of the finished castle, grouped by plane and part
   const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map(), bent = curved(g, tags, L);
   for (let r = 0; r < g.runOriginalID.length; r++) {
@@ -34,8 +38,8 @@ export function carve(M3, T, tag, solid, tags, doc, L) {
       if (t.mat === 'slope') {                                     // the slope under an overhang: v runs up along it
         const c = cross(sub(q[1], q[0]), sub(q[2], q[0])), l = Math.hypot(...c); if (l < 1e-5) continue; const n = c.map(v => v / l), ax = Math.abs(n[0]) > .1 ? 0 : 1; if (n[2] > -.1 || n[2] < -.98) continue;
         const s = Math.sign(n[ax]), up = [0, 0, 0]; up[ax] = s * -n[2]; up[2] = Math.abs(n[ax]);
-        const key = [t.part, 'slope', ax, s, ...L.parts.get(t.part).p.hang ? [Math.round(dot(n, q[0]))] : []].join('|'); if (!planes.has(key)) planes.set(key, { part: t.part, ax, s, n, up, d: dot(n, q[0]), tris: [] });
-        planes.get(key).tris.push(ccw(q.map(v => [v[1 - ax], dot(v, up)]))); continue;
+        const key = [t.part, 'slope', ax, s, ...L.parts.get(t.part).p.hang ? [Math.round(dot(n, q[0]))] : []].join('|'); if (!planes.has(key)) planes.set(key, { part: t.part, ax, s, l: 0, raw: [], tris: [] });
+        const pl = planes.get(key); pl.raw.push(q); if (l > pl.l) Object.assign(pl, { l, n, up, d: dot(n, q[0]) }); continue;      // the biggest triangle knows the direction best
       }
       for (const ax of [0, 1]) if (Math.abs(q[0][ax] - q[1][ax]) < 1e-3 && Math.abs(q[0][ax] - q[2][ax]) < 1e-3) {
         const [a, b, c] = q.map(v => [v[1 - ax], v[2]]), cr = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]); if (Math.abs(cr) < 1e-6) break;
@@ -67,23 +71,54 @@ export function carve(M3, T, tag, solid, tags, doc, L) {
       put(f.ax, f.s, f.c, q); put(f.ax, -f.s, f.c - f.s * W, q);
     }
   }
-  const joints = []; let count = 0;
   for (const [key, pl] of planes) {
-    const info = L.parts.get(pl.part), R = rng(hash(key + seed)), rnd = (a, b) => a + (b - a) * R();
-    const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue;
-    const bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1], polys = reg.toPolygons();
-    const m2 = Math.max(1, Math.round((hi - lo) / 2.3)), Z = pl.up ? Array.from({ length: m2 + 1 }, (_, k) => lo + (hi - lo) * k / m2) : rowsOf(info);
+    if (pl.up) pl.tris = pl.raw.map(q => ccw(q.map(v => [v[1 - pl.ax], dot(v, pl.up)])));
+    const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue; const bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1];
+    const sp = pl.up ? [] : special.filter(q => q.ax === pl.ax && q.s === pl.s && Math.abs(q.c - pl.c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly);
+    const { part, ax, s, c, n, up, d } = pl; jobs.push({ type: 'flat', part, seed: hash(key + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), rows: up ? null : rowsOf(L.parts.get(part)).filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1), frames: sp });
+  }
+  if (doc.style.shingles !== false) jobs.push(...planRoofs(M3, T, g, tags, L, seed, bent));
+  jobs.push(...planRound(M3, T, bent, doc, L, rowsOf, special, seed));
+  for (const j of jobs) j.key = keyOf(j);
+  return jobs;
+}
+const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
+/** the same surface always gets the same key, whichever way the engine happened to cut it into triangles */
+function keyOf(job) {
+  const outline = ps => ps.map(p => { const q = p.map(v => [r4(v[0]), r4(v[1])]); let k = 0; q.forEach((v, i) => { if (v[0] < q[k][0] || v[0] === q[k][0] && v[1] < q[k][1]) k = i; }); return [...q.slice(k), ...q.slice(0, k)].join(' '); }).sort().join(';');
+  const text = JSON.stringify(job, (k, v) => k === 'polys' ? outline(v) : typeof v === 'number' ? r4(v) : v);
+  let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  return `${job.type}|${job.part}|${text.length}|${(a >>> 0).toString(36)}|${(b >>> 0).toString(36)}`;
+}
+
+/** Carve one surface. Returns its grooves as plain mesh data, safe to post between threads and to keep. */
+export function carveJob(M3, job) {
+  const bin = [], T = m => (bin.push(m), m), mats = new Map(), tag = (m, mat) => { const o = T(m.asOriginal()); mats.set(o.originalID(), mat); return o; };
+  try {
+    const m = { flat: carveFlat, roof: carveRoof, round: carveRound }[job.type](M3, T, tag, job); if (!m || m.isEmpty()) return null; const g = m.getMesh(), copy = a => a.slice();
+    return { pos: copy(g.vertProperties), tri: copy(g.triVerts), from: copy(g.mergeFromVert), to: copy(g.mergeToVert), runs: copy(g.runIndex), mats: [...g.runOriginalID].map(id => mats.get(id)), part: job.part };
+  } finally { for (const b of bin) b.delete(); }
+}
+/** the grooves of one surface, back in the engine */
+export function grooves(M3, T, tags, d) {
+  const first = M3.Manifold.reserveIDs(d.mats.length); d.mats.forEach((mat, k) => tags.set(first + k, { part: d.part, mat }));
+  return T(new M3.Manifold(new M3.Mesh({ numProp: 3, vertProperties: d.pos, triVerts: d.tri, mergeFromVert: d.from, mergeToVert: d.to, runIndex: d.runs, runOriginalID: Uint32Array.from(d.mats, (_, k) => first + k) })));
+}
+
+function carveFlat(M3, T, tag, pl) {
+  const { Manifold, CrossSection } = M3, R = rng(pl.seed), rnd = (a, b) => a + (b - a) * R(), reg = T(new CrossSection(pl.polys)), bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1], polys = pl.polys;
+    const m2 = Math.max(1, Math.round((hi - lo) / 2.3)), Z = pl.up ? Array.from({ length: m2 + 1 }, (_, k) => lo + (hi - lo) * k / m2) : pl.rows;
     const spans = z => {                                            // where a row crosses the wall
       const x = []; for (const p of polys) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[1] > z) !== (b[1] > z)) x.push(a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1])); }
       x.sort((a, b) => a - b); const s = []; for (let i = 0; i + 1 < x.length; i += 2) if (x[i + 1] - x[i] > .3) s.push([x[i], x[i + 1]]); return s;
     };
     const stone = poly => {
-      const b = inset(poly, GB / 2), t = inset(poly, GT / 2); if (!b || !t) return null; const w0 = rnd(.02, .2); count++;
+      const b = inset(poly, GB / 2), t = inset(poly, GT / 2); if (!b || !t) return null; const w0 = rnd(.02, .2);
       return T(Manifold.hull([...b.map(q => [q[0], q[1], -D - .2]), ...t.map(q => [q[0] + rnd(-JIT, JIT), q[1] + rnd(-JIT, JIT), -Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07)))])]));
     };
     /** under an overhang: each course starts a little further in and leans out over the one below. No groove runs along the slope, as its upper lip would hang in the air */
     const corbel = (a, c, z0, z1, first, last) => {
-      const e = D + .2, d = first ? 0 : LAP, w = last ? 0 : rnd(0, .06), v = first ? z0 - 2 : z0 + LAP, x0 = a + GT / 2 + rnd(-JIT, JIT) / 2, x1 = c - GT / 2 + rnd(-JIT, JIT) / 2; if (x1 - x0 < .3) return null; count++;
+      const e = D + .2, d = first ? 0 : LAP, w = last ? 0 : rnd(0, .06), v = first ? z0 - 2 : z0 + LAP, x0 = a + GT / 2 + rnd(-JIT, JIT) / 2, x1 = c - GT / 2 + rnd(-JIT, JIT) / 2; if (x1 - x0 < .3) return null;
       const side = (x, o) => [[x, v, -d - w], [x, z1, -w], [x, z1 + (last ? 2 : 0), -w], [o, z1 + (last ? 2 : e), -e], [o, first ? z0 - 2 : z0, -e]];
       return T(Manifold.hull([...side(x0, a + GB / 2), ...side(x1, c - GB / 2)]));
     };
@@ -100,28 +135,23 @@ export function carve(M3, T, tag, solid, tags, doc, L) {
         for (let k = 0; k < n; k++) { const m = pl.up ? corbel(u[k], u[k + 1], Z[i], Z[i + 1], !i, i + 2 === Z.length) : stone(rect(u[k], u[k + 1], z0, z1)); if (m) S.push(m); }
       });
     }
-    if (!S.length) continue;
-    const sp = pl.up ? [] : special.filter(q => q.ax === pl.ax && q.s === pl.s && Math.abs(q.c - pl.c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly);
+    if (!S.length) return null;
+    const sp = pl.frames;
     let set = T(Manifold.union(S));
     if (sp.length) {
       const hole = T(T(T(CrossSection.union(sp.map(p => T(new CrossSection([p]))))).offset(GB / 2, 'Miter')).extrude(9));
       set = T(T(set.subtract(T(hole.translate([0, 0, -5])))).add(T(Manifold.union(sp.map(stone).filter(Boolean)))));
     }
-    const cut = T(tag(T(T(reg.extrude(D + .2)).translate([0, 0, -D])), pl.part, 'joint').subtract(tag(set, pl.part, 'stone'))), m = new Array(16).fill(0);
+    const cut = T(tag(T(T(reg.extrude(D + .2)).translate([0, 0, -D])), 'joint').subtract(tag(set, 'stone'))), m = new Array(16).fill(0);
     m[1 - pl.ax] = 1; m[15] = 1;
     if (pl.up) for (let k = 0; k < 3; k++) { m[4 + k] = pl.up[k]; m[8 + k] = pl.n[k]; m[12 + k] = pl.n[k] * pl.d; } else { m[6] = 1; m[8 + pl.ax] = pl.s; m[12 + pl.ax] = pl.c; }
-    joints.push(T(cut.transform(m)));
-  }
-  if (doc.style.shingles !== false) joints.push(...shingles(M3, T, tag, g, tags, L, seed, bent));
-  joints.push(...carveRound(M3, T, tag, bent, doc, L, rowsOf, special, seed));
-  return joints.length ? T(Manifold.union(joints)) : null;
+    return T(cut.transform(m));
 }
 
 const SD = .5, STEP = .36, ROWS = 3.1, WIDE = 3.4, SLOT = .5, CAP = 1.7;   // groove depth, drop at each row, row spacing, shingle width, gap, ridge tile
 
-/** what to cut away from every sloped roof face to leave rows of shingles, each row lapping the one below */
-function shingles(M3, T, tag, g, tags, L, seed, bent) {
-  const { Manifold, CrossSection } = M3, V = g.vertProperties, np = g.numProp, planes = new Map(), out = [];
+function planRoofs(M3, T, g, tags, L, seed, bent) {
+  const V = g.vertProperties, np = g.numProp, planes = new Map(), out = [];
   for (let r = 0; r < g.runOriginalID.length; r++) {
     const t = tags.get(g.runOriginalID[r]); if (t?.mat !== 'roof') continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
@@ -129,14 +159,21 @@ function shingles(M3, T, tag, g, tags, L, seed, bent) {
       const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; }), c = cross([0, 1, 2].map(k => q[1][k] - q[0][k]), [0, 1, 2].map(k => q[2][k] - q[0][k])), l = Math.hypot(...c);
       if (l < 1e-5) continue; const n = c.map(v => v / l); if (n[2] < .3 || n[2] > .98) continue;      // sloped and facing up
       const key = [t.part, ...n.map(v => Math.round(v * 50) + 0)].join('|');       // + 0 so that -0 and 0 are the same face
-      if (!planes.has(key)) { const h = Math.hypot(n[0], n[1]), up = [-n[0] * n[2] / h, -n[1] * n[2] / h, h]; planes.set(key, { part: t.part, n, up, u: cross(up, n), d: dot(n, q[0]), tris: [] }); }
-      const pl = planes.get(key); pl.tris.push(q.map(v => [dot(v, pl.u), dot(v, pl.up)]));
+      if (!planes.has(key)) planes.set(key, { part: t.part, l: 0, raw: [] }); const pl = planes.get(key); pl.raw.push(q);
+      if (l > pl.l) { const h = Math.hypot(n[0], n[1]), up = [-n[0] * n[2] / h, -n[1] * n[2] / h, h]; Object.assign(pl, { l, n, up, u: cross(up, n), d: dot(n, q[0]) }); }
     }
   }
-  for (const [key, pl] of planes) {
-    const reg = joined(M3, T, pl.tris); if (reg.area() < 2) continue;
-    const R = rng(hash(key + seed)), rnd = (a, b) => a + (b - a) * R(), b = reg.bounds(), [u0, v0] = b.min, [u1, v1] = b.max, S = [];
-    const cap = L.parts.get(pl.part).p.kind === 'house' ? CAP : 0, n = Math.max(1, Math.round((v1 - v0 - cap) / ROWS)), h = (v1 - v0 - cap) / n;
+  for (const [key, { part, n, up, u, d, raw }] of planes) {
+    const reg = joined(M3, T, raw.map(q => q.map(v => [dot(v, u), dot(v, up)]))); if (reg.area() < 2) continue;
+    out.push({ type: 'roof', part, seed: hash(key + seed), n, up, u, d, polys: reg.toPolygons(), cap: L.parts.get(part).p.kind === 'house' ? CAP : 0 });
+  }
+  return out;
+}
+/** what to cut away from a sloped roof face to leave rows of shingles, each row lapping the one below */
+function carveRoof(M3, T, tag, pl) {
+  const { Manifold, CrossSection } = M3, reg = T(new CrossSection(pl.polys));
+    const R = rng(pl.seed), rnd = (a, b) => a + (b - a) * R(), b = reg.bounds(), [u0, v0] = b.min, [u1, v1] = b.max, S = [];
+    const cap = pl.cap, n = Math.max(1, Math.round((v1 - v0 - cap) / ROWS)), h = (v1 - v0 - cap) / n;
     /** one shingle: full height at its lower edge, sinking under the row above */
     const tile = (a, c, lo, hi, top, drop) => { const w = rnd(0, .09), k = rnd(-.09, .09); S.push(T(Manifold.hull([[a, lo - k, -SD - .2], [c, lo + k, -SD - .2], [a, hi, -SD - .2], [c, hi, -SD - .2], [a, lo - k, top - w], [c, lo + k, top - w], [a, hi, top - drop], [c, hi, top - drop]]))); };
     const line = (wide, shift, f) => {                              // cut a row into pieces, none of them slivers
@@ -146,10 +183,8 @@ function shingles(M3, T, tag, g, tags, L, seed, bent) {
     };
     for (let r = 0; r < n; r++) line(WIDE, r % 2, (a, c) => tile(a, c, r ? v0 + r * h : v0 - 2, v0 + (r + 1) * h + (r === n - 1 && !cap ? 2 : .3), 0, STEP));
     if (cap) line(5.2, 0, (a, c) => S.push(T(T(Manifold.cube([c - a, cap + 2, SD + 1])).translate([a, v1 - cap, -SD - .2]))));
-    const cut = T(tag(T(T(reg.extrude(SD + .05)).translate([0, 0, -SD])), pl.part, 'gap').subtract(tag(T(Manifold.union(S)), pl.part, 'shingle')));
-    out.push(T(cut.transform([...pl.u, 0, ...pl.up, 0, ...pl.n, 0, ...pl.n.map(v => v * pl.d), 1])));
-  }
-  return out;
+    const cut = T(tag(T(T(reg.extrude(SD + .05)).translate([0, 0, -SD])), 'gap').subtract(tag(T(Manifold.union(S)), 'shingle')));
+    return T(cut.transform([...pl.u, 0, ...pl.up, 0, ...pl.n, 0, ...pl.n.map(v => v * pl.d), 1]));
 }
 
 // ---------- round towers and cones ----------
@@ -171,8 +206,8 @@ function curved(g, tags, L) {
     let gr = [...at.groups.values()].find(o => o.part === t.part && o.mat === t.mat && (o.s === s || l < .02) && q.every((v, m) => Math.abs(o.R(v[2]) - reach[m]) < .02));
     if (!gr) {
       if (l < .05 || Math.abs(out) < .9995 * h || (t.mat === 'wall') !== Math.abs(n[2]) < .01 || t.mat === 'roof' && n[2] < .2 || t.mat === 'slope' && n[2] > -.1) continue;
-      const slope = t.mat === 'wall' ? 0 : -n[2] / out / Math.cos(da / 2), R0 = reach[0] - slope * q[0][2], key = [t.part, t.mat, s, slope.toFixed(2), R0.toFixed(1), at.groups.size].join('|');
-      at.groups.set(key, gr = { key, part: t.part, mat: t.mat, s, c, N, da, R: z => R0 + slope * z, nz: t.mat === 'wall' ? 0 : n[2], nh: t.mat === 'wall' ? 1 : h, lo: Infinity, hi: -Infinity, facets: new Map() });
+      const slope = t.mat === 'wall' ? 0 : -n[2] / out / Math.cos(da / 2), R0 = reach[0] - slope * q[0][2], key = [t.part, t.mat, s, slope.toFixed(2), R0.toFixed(1), [...at.groups.values()].filter(o => o.part === t.part).length].join('|');
+      at.groups.set(key, gr = { key, part: t.part, mat: t.mat, s, c, N, da, R0, slope, R: z => R0 + slope * z, nz: t.mat === 'wall' ? 0 : n[2], nh: t.mat === 'wall' ? 1 : h, lo: Infinity, hi: -Infinity, facets: new Map() });
     }
     const S = gr.s, m = [Math.cos(a) * S * gr.nh, Math.sin(a) * S * gr.nh, gr.nz], up = [-Math.cos(a) * S * gr.nz, -Math.sin(a) * S * gr.nz, gr.nh]; if (!gr.facets.has(f)) gr.facets.set(f, { n: m, up, u: cross(up, m), d: dot(m, q[0]), tris: [] });
     const fc = gr.facets.get(f); fc.tris.push(ccw(q.map(v => [dot(v, fc.u), dot(v, fc.up)]))); for (const v of q) { gr.lo = Math.min(gr.lo, v[2]); gr.hi = Math.max(gr.hi, v[2]); }
@@ -180,11 +215,22 @@ function curved(g, tags, L) {
   }
   return at;
 }
-function carveRound(M3, T, tag, bent, doc, L, rowsOf, special, seed) {
-  const { Manifold, CrossSection } = M3, out = [];
+function planRound(M3, T, bent, doc, L, rowsOf, special, seed) {
+  const out = [];
   for (const gr of bent.groups.values()) {
-    if (gr.mat === 'roof' && doc.style.shingles === false) continue;
-    const { c, da, s, nz, nh, lo, hi } = gr, rnd0 = rng(hash(gr.key + seed)), rnd = (a, b) => a + (b - a) * rnd0(), deep = gr.mat === 'roof' ? SD : D, S = [], e = deep + .2; if (hi - lo < .5) continue;
+    if (gr.mat === 'roof' && doc.style.shingles === false || gr.hi - gr.lo < .5) continue; const { part, mat, s, c, N, R0, slope, nz, nh, lo, hi } = gr, info = L.parts.get(part), frames = [];
+    if (mat === 'wall' && s > 0) for (const o of doc.features) {   // a frame around each opening
+      if (o.kind !== 'opening' || o.host !== part) continue; const a = openingAt(L, o); if (!a || a.z1 < lo || a.z0 > hi) continue; const f = a.f, R = gr.R(a.z0); if (Math.abs(f.R - R) > .1) continue;
+      const mine = special.filter(q => q.ax === f.ax && q.s === f.s && q.c === f.c && q.poly.every(v => Math.abs(v[0] - f.mid - o.u) < o.w / 2 + 3.5 && v[1] > a.z0 - 3 && v[1] < a.z1 + 4)); if (mine.length) frames.push({ side: o.side, R, mid: f.mid, list: mine.map(q => q.poly) });
+    }
+    const facets = [...gr.facets].sort((a, b) => a[0] - b[0]).map(([, f]) => ({ n: f.n, up: f.up, u: f.u, d: f.d, polys: joined(M3, T, f.tris).toPolygons() }));
+    out.push({ type: 'round', part, seed: hash(gr.key + seed), mat, s, c, N, R0, slope, nz, nh, lo, hi, rows: mat === 'wall' ? rowsOf(info).filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1) : null, crest: info.p.kind === 'tower' ? info.zb + PH : null, frames, facets });
+  }
+  return out;
+}
+function carveRound(M3, T, tag, job) {
+  const { Manifold, CrossSection } = M3, gr = { ...job, R: z => job.R0 + job.slope * z }, da = 2 * Math.PI / job.N;
+    const { c, s, nz, nh, lo, hi } = gr, rnd0 = rng(gr.seed), rnd = (a, b) => a + (b - a) * rnd0(), deep = gr.mat === 'roof' ? SD : D, S = [], e = deep + .2;
     const chord = a => Math.cos(da / 2) / Math.cos(((a % da) + da) % da - da / 2);
     /** a point on the surface at angle a and height z, moved w outward from the face */
     const pt = (a, z, w) => { const r = Math.max(.01, gr.R(z)) * chord(a) + w * s * nh; return [c.x + r * Math.cos(a), c.y + r * Math.sin(a), z + w * nz]; };
@@ -196,7 +242,7 @@ function carveRound(M3, T, tag, bent, doc, L, rowsOf, special, seed) {
     };
     const up = v => v * nh, len = (hi - lo) / nh;                   // along the slant -> height
     if (gr.mat === 'wall') {
-      const info = L.parts.get(gr.part), Z = rowsOf(info), crest = info.p.kind === 'tower' ? info.zb + PH : null;      // no upright joints across the battlement blocks
+      const Z = gr.rows, crest = gr.crest;                         // no upright joints across the battlement blocks
       for (let i = 0; i + 1 < Z.length; i++) {
         let z0 = Z[i], z1 = Z[i + 1]; if (z1 <= lo + .01 || z0 >= hi - .01) continue; if (z0 <= lo + .01) z0 = lo - 2; if (z1 >= hi - .01) z1 = hi + 2; const R = gr.R(z0);
         around(z0, LEN, rnd(0, 6), .33, (a, b) => {
@@ -222,22 +268,18 @@ function carveRound(M3, T, tag, bent, doc, L, rowsOf, special, seed) {
       if (tip < hi) S.push(T(Manifold.hull([...line(0, 2 * Math.PI, tip, 0), pt(0, hi, 0), ...line(0, 2 * Math.PI, tip, -e)])));
     }
     let set = T(Manifold.union(S));
-    if (gr.mat === 'wall' && s > 0) for (const o of doc.features) {        // a frame around each opening
-      if (o.kind !== 'opening' || o.host !== gr.part) continue; const a = openingAt(L, o); if (!a || a.z1 < lo || a.z0 > hi) continue; const R = gr.R(a.z0), f = a.f; if (Math.abs(f.R - R) > .1) continue;
-      const mid = { E: 0, N: Math.PI / 2, W: Math.PI, S: -Math.PI / 2 }[o.side], turn = o.side === 'N' || o.side === 'W' ? -1 : 1, ang = u => mid + turn * Math.asin(Math.max(-.98, Math.min(.98, u / R)));
-      const mine = special.filter(q => q.ax === f.ax && q.s === f.s && q.c === f.c && q.poly.every(v => Math.abs(v[0] - f.mid - o.u) < o.w / 2 + 3.5 && v[1] > a.z0 - 3 && v[1] < a.z1 + 4)); if (!mine.length) continue;
-      for (const q of mine) {
-        const flat = d => { const p = d ? inset(q.poly, d) : q.poly; return p && p.map(v => [ang(v[0] - f.mid), v[1]]); }, b = flat(GB / 2), t = flat(GT / 2); if (!b || !t) continue; const dense = p => p.flatMap((v, k) => { const n = p[(k + 1) % p.length]; return [0, 1, 2, 3].map(j => [v[0] + (n[0] - v[0]) * j / 4, v[1] + (n[1] - v[1]) * j / 4]); });
-        const O = q.poly.map(v => [ang(v[0] - f.mid), v[1]]), hole = T(Manifold.hull([...dense(O).map(v => pt(v[0], v[1], -e - .3)), ...dense(O).map(v => pt(v[0], v[1], .6))])), w = rnd(.02, .14);
+    for (const { side, R, mid: fmid, list } of gr.frames) {        // a frame around each opening
+      const mid = { E: 0, N: Math.PI / 2, W: Math.PI, S: -Math.PI / 2 }[side], turn = side === 'N' || side === 'W' ? -1 : 1, ang = u => mid + turn * Math.asin(Math.max(-.98, Math.min(.98, u / R)));
+      for (const poly of list) {
+        const flat = d => { const p = d ? inset(poly, d) : poly; return p && p.map(v => [ang(v[0] - fmid), v[1]]); }, b = flat(GB / 2), t = flat(GT / 2); if (!b || !t) continue; const dense = p => p.flatMap((v, k) => { const n = p[(k + 1) % p.length]; return [0, 1, 2, 3].map(j => [v[0] + (n[0] - v[0]) * j / 4, v[1] + (n[1] - v[1]) * j / 4]); });
+        const O = poly.map(v => [ang(v[0] - fmid), v[1]]), hole = T(Manifold.hull([...dense(O).map(v => pt(v[0], v[1], -e - .3)), ...dense(O).map(v => pt(v[0], v[1], .6))])), w = rnd(.02, .14);
         set = T(T(set.subtract(hole)).add(T(Manifold.hull([...dense(b).map(v => pt(v[0], v[1], -e)), ...dense(t).map(v => pt(v[0], v[1], -w))]))));
       }
     }
-    const faces = []; for (const f of gr.facets.values()) {
-      const reg = T(joined(M3, T, f.tris).offset(.008, 'Miter')); if (reg.area() < .02) continue; const m = [...f.u, 0, ...f.up, 0, ...f.n, 0, c.x + f.n[0] * f.d, c.y + f.n[1] * f.d, f.n[2] * f.d, 1];
+    const faces = []; for (const f of gr.facets) {
+      if (!f.polys.length) continue; const reg = T(T(new CrossSection(f.polys)).offset(.008, 'Miter')); if (reg.area() < .02) continue; const m = [...f.u, 0, ...f.up, 0, ...f.n, 0, c.x + f.n[0] * f.d, c.y + f.n[1] * f.d, f.n[2] * f.d, 1];
       faces.push(T(T(T(reg.extrude(deep + .05)).translate([0, 0, -deep])).transform(m)));
     }
-    if (!faces.length) continue; const [cut, kept] = gr.mat === 'roof' ? ['gap', 'shingle'] : ['joint', 'stone'];
-    out.push(T(tag(T(Manifold.union(faces)), gr.part, cut).subtract(tag(set, gr.part, kept))));
-  }
-  return out;
+    if (!faces.length) return null; const [cut, kept] = gr.mat === 'roof' ? ['gap', 'shingle'] : ['joint', 'stone'];
+    return T(tag(T(Manifold.union(faces)), cut).subtract(tag(set, kept)));
 }

@@ -9,6 +9,7 @@ import { original } from './original.js';
 import { FAMOUS } from './famous.js';
 import { rng } from './stone.js';
 import { symmetrize, halfOf, centerLine, twin, mirrorCopy, setTop as raise, match, syncLinks, alignTo, spread, snapTo, free, mid } from './align.js';
+import { carvers } from './carvers.js';
 import { place, stl, threeMf, p2s } from './export.js';
 
 const $ = id => document.getElementById(id), r1 = v => Math.round(v * 10) / 10, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -51,19 +52,25 @@ function crew() {                                                  // a worker y
   const waiting = new Map(); let w = null;
   const start = () => { w = new BuildWorker(); w.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); }; w.onerror = e => { $('status').textContent = 'The 3D engine could not start: ' + e.message; }; };
   start(); return {
-    ask: opt => new Promise(done => { const id = ++serial; waiting.set(id, done); w.postMessage({ id, doc: clone(doc), ...opt }); }),
+    ask: opt => new Promise(done => { const id = ++serial; waiting.set(id, done); w.postMessage({ id, ...opt.job || opt.carved ? {} : { doc: clone(doc) }, ...opt }); }),
     stop() { if (!waiting.size) return; for (const done of waiting.values()) done({ stopped: true }); waiting.clear(); w.terminate(); start(); },
     end() { w.terminate(); },
   };
 }
-const quick = crew(), careful = crew(), exporter = { ask: opt => { const c = crew(); return c.ask(opt).finally(() => setTimeout(() => c.end?.(), 0)); } };
+const quick = crew(), careful = crew(), exporter = { ask: opt => { const c = crew(); return full(c, opt, 'export').finally(() => setTimeout(() => c.end?.(), 0)); } };
+const stones = carvers(() => { const c = crew(); return { run: async job => { const { d, error } = await c.ask({ job }); if (error) throw new Error(error); return d; } }; }, { limit: clamp((navigator.hardwareConcurrency || 4) - 3, 1, 6) });
+/** a build with its stones: the plain castle, then each surface (carved side by side, or remembered), then all of it together */
+async function full(crew, opt, owner) {
+  const a = await crew.ask(opt); if (!opt.stone || a.stopped || a.error) return a; if (a.empty) return { r: null };
+  try { const carved = await stones.all(a.jobs, owner); return carved ? await crew.ask({ carved, check: opt.check }) : { stopped: true }; } catch (e) { return { error: e.message }; }
+}
 async function rebuild() {                                         // plain shape first, one at a time, the newest wins
-  clearTimeout(finishTimer); round++; careful.stop(); if (busy) { next = true; return; } busy = true;
+  clearTimeout(finishTimer); round++; careful.stop(); stones.drop('view'); if (busy) { next = true; return; } busy = true;
   let d; do { next = false; d = await quick.ask({ stone: false }); } while (next);
   busy = false; show(d); if (!dragging) finishTimer = setTimeout(finish, 60);
 }
 async function finish() {                                          // then the full-quality version, with the print checks
-  const mine = round, d = await careful.ask({ stone: doc.style.finish === 'stone', check: true }); if (!d.stopped && mine === round && !dragging) show(d, true);
+  const mine = round, d = await full(careful, { stone: doc.style.finish === 'stone', check: true }, 'view'); if (!d.stopped && mine === round && !dragging) show(d, true);
 }
 
 // ---------- 3D view ----------
@@ -434,5 +441,5 @@ addEventListener('keydown', e => {
   else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); } else if (e.key === 'Escape') select(null);
   else if (e.key.startsWith('Arrow') && o && !e.target.matches('input')) { e.preventDefault(); const d = e.shiftKey ? 5 : .5, x = { ArrowLeft: -d, ArrowRight: d }[e.key] || 0, y = { ArrowDown: -d, ArrowUp: d }[e.key] || 0; if ('x' in o) { for (const q of chosen()) if ('x' in q) { q.x = r1(q.x + x); q.y = r1(q.y + y); } } else { o.u = r1(o.u + x); if (typeof o.z === 'number') o.z = r1(o.z + y); limit(o); } commit(); }
 });
-window.castleMaker = { get doc() { return doc; }, get last() { return last; }, get sel() { return sel; }, get also() { return also; }, project: (x, y, z) => { const v = v3(x, y, z).project(cam), b = canvas.getBoundingClientRect(); return [b.left + (v.x + 1) / 2 * b.width, b.top + (1 - v.y) / 2 * b.height]; } };
+window.castleMaker = { get doc() { return doc; }, get last() { return last; }, get sel() { return sel; }, get also() { return also; }, get stones() { return stones.remembered; }, project: (x, y, z) => { const v = v3(x, y, z).project(cam), b = canvas.getBoundingClientRect(); return [b.left + (v.x + 1) / 2 * b.width, b.top + (1 - v.y) / 2 * b.height]; } };
 commit(); frame();
