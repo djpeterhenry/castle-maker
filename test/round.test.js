@@ -23,3 +23,10 @@ test('round footprints meet and contain things as circles, not squares', () => {
 test('a cone keeps its height, and a hanging turret narrows to a point below', () => {
   const r = build(one({ id: 'a', kind: 'house', name: 'T', x: 0, y: 0, base: 30, hang: true, solid: true, w: 10, d: 10, height: 60, ridge: 'cone', pitch: 2 })); assert.ok(Math.abs(r.max[2] - 60) < .05 && Math.abs(r.min[2] - 25) < .05); const i = layout(one({ id: 'a', kind: 'house', x: 0, y: 0, base: 0, w: 10, d: 10, height: 60, ridge: 'cone', pitch: 2 })).parts.get('a'); assert.equal(i.z1, 50);
 });
+
+test('the foot of anything hanging tapers from its full width, with no flat ledge', () => {
+  const parts = { cone: { kind: 'house', solid: true, w: 10, d: 10, height: 60, ridge: 'cone', pitch: 2 }, square: { kind: 'house', solid: true, w: 10, d: 10, height: 60, ridge: 'peak' }, drum: { kind: 'tower', nx: 4, ny: 4, round: true, overhang: 0, deck: 50 }, block: { kind: 'tower', nx: 4, ny: 4, overhang: 0, deck: 50 } };
+  for (const [name, p] of Object.entries(parts)) { const { pos, tri } = build(one({ id: 'a', name, x: 0, y: 0, base: 30, hang: true, ...p })).mesh; let flat = 0;
+    for (let i = 0; i < tri.length; i += 3) { const [a, b, c] = [0, 1, 2].map(k => pos.slice(tri[i + k] * 3, tri[i + k] * 3 + 3)), u = b.map((v, k) => v - a[k]), v = c.map((w, k) => w - a[k]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n); if (l > 1e-6 && n[2] / l < -.95 && Math.max(a[2], b[2], c[2]) < 32) flat += l / 2; }
+    assert.ok(flat < .5, `${name}: ${flat.toFixed(1)} mm2 of flat underside`); }
+});

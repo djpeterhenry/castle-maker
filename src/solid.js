@@ -30,7 +30,7 @@ export function makeBuilder(M3) {
   }
 
   function shell(i, L) {                                           // solid outside, before anything is hollowed out
-    const id = i.p.id, out = [], b = i.body, z0 = i.base ? i.base - (i.p.solid ? 2.2 : .3) : 0;      // solid gables reach down into the roof they sit on
+    const id = i.p.id, out = [], b = i.body, z0 = !i.base ? 0 : i.p.hang ? i.base : i.base - (i.p.solid ? 2.2 : .3);      // solid gables reach down into the roof they sit on; a hanging part ends where its foot begins
     if (i.p.kind === 'yard') return [tag(box(b, 0, i.z1), id, 'ground')];
     if (i.p.hang && i.base) {                                      // a pointed foot under its middle, which should be on a wall
       const h = Math.min(b.x1 - b.x0, b.y1 - b.y0) / 2, x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2, H = Math.min(h, i.base - .1);
