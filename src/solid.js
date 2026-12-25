@@ -29,7 +29,7 @@ export function makeBuilder(M3) {
   }
 
   function shell(i, L) {                                           // solid outside, before anything is hollowed out
-    const id = i.p.id, out = [], b = i.body, z0 = i.base ? i.base - .3 : 0;
+    const id = i.p.id, out = [], b = i.body, z0 = i.base ? i.base - (i.p.solid ? 2.2 : .3) : 0;      // solid gables reach down into the roof they sit on
     if (i.p.kind === 'yard') return [tag(box(b, 0, i.z1), id, 'ground')];
     if (i.p.kind === 'tower') {
       out.push(tag(box(b, z0, i.deck), id, 'wall'), tag(box(i.top, i.zb, i.deck), id, 'wall'));
@@ -41,14 +41,16 @@ export function makeBuilder(M3) {
       const h = i.half, e = i.eave, t = i.top, a = { x0: b.x0 + h, x1: b.x1 - h, y0: b.y0 + h, y1: b.y1 - h };
       out.push(tag(box(b, z0, i.z1 - 1), id, 'wall'));
       out.push(tag(T(Manifold.hull([...[e - 1, e].flatMap(z => [[t.x0, t.y0, z], [t.x1, t.y0, z], [t.x0, t.y1, z], [t.x1, t.y1, z]]), [a.x0, a.y0, i.crown], [a.x1, a.y1, i.crown]])), id, 'roof'));
+      if (L.slope && i.ro > RO) out.push(tag(T(Manifold.hull([box(b, e - 1 - i.ro, e - 1), box(t, e - 1.01, e - 1)])), id, 'slope'));
     } else if (i.p.kind === 'house') {
-      const f = sideOf(b, i.p.ridge === 'x' ? 'E' : 'N'), h = i.half, w = h + RO, e = i.eave, r = i.p.height, l = f.len;
+      const f = sideOf(b, i.p.ridge === 'x' ? 'E' : 'N'), h = i.half, w = h + i.ro, e = i.eave, r = i.p.height, l = f.len;
       const g = sideOf(b, i.p.ridge === 'x' ? 'N' : 'E');           // sweep along the ridge; n runs across it
       const c = -h;                                                // n of the ridge, measured from that wall
       out.push(tag(sweep(g, [[c - h, z0], [c + h, z0], [c + h, i.z1 - 1], [c, r - 1], [c - h, i.z1 - 1]], -g.len / 2, g.len / 2), id, 'wall'));
       const q = 1;                                                 // vertical edge of the eaves
       const top = [[c - w, e], [c, r], [c + w, e], [c + w, e - q]], under = [[c + w - RT + 1, e - q], [c, r - RT], [c - w + RT - 1, e - q], [c - w, e - q]];
       out.push(tag(sweep(g, [...top, ...under], -g.len / 2 - RE, g.len / 2 + RE), id, 'roof'));
+      if (L.slope && i.ro > RO) for (const s of [-1, 1]) out.push(tag(sweep(g, [[c + s * (h - 1), e - q - i.ro - 1], [c + s * h, e - q - i.ro], [c + s * w, e - q], [c + s * (h - 1), e - q]], -g.len / 2, g.len / 2), id, 'slope'));
     } else {
       const f = i.f, d = i.p.d, t = i.crown, u0 = i.p.u - i.p.w / 2, u1 = i.p.u + i.p.w / 2, lz = n => t - LS * n;
       out.push(tag(sweep(f, [[-1, z0], [d, z0], [d, lz(d) - .6], [-1, lz(-1) - .6]], u0, u1), id, 'wall'));
@@ -89,7 +91,7 @@ export function makeBuilder(M3) {
   /** hollow rooms, the hatches between them, and the ladders built onto their walls */
   function rooms(i, L) {
     const id = i.p.id, air = [], wood = [], block = [], b = i.body, z0 = i.base ? i.base : -1;
-    if (i.p.kind === 'yard') return { air, wood, block };
+    if (i.p.kind === 'yard' || i.p.solid) return { air, wood, block };
     const room = (inset, lo, hi, posts) => {
       const r = grow(b, -inset), w = r.x1 - r.x0, d = r.y1 - r.y0; if (w < 3 || d < 3 || hi - lo < 3) return null;
       let m = box(r, lo, hi);

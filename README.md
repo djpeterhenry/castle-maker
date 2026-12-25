@@ -12,6 +12,7 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 ## Controls worth knowing
 
 - **Towers and houses**: Auto picks numbers that suit the size. Choose sets the totals to aim for, and the panel says so when they don't all fit.
+- **Famous castles**: the White Tower (Tower of London), Bodiam and Himeji, simplified to square blocks and ready to edit.
 - **Variety**: how often unusual features turn up. 0 is plain and regular; above 5, walls differ in height and tower styles mix.
 - **Windows, doors, arrow slits, ladders**: click the wall where you want one, then press its button. Shift-click several parts to add to all of them.
 - **Sloped overhangs**: 45° undersides, so the battlements need no support beneath them.
@@ -28,6 +29,7 @@ A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) 
 | `src/generate.js` | Random castles from a seed, in four layouts: compact, rambling, courtyard and grand |
 | `src/align.js` | Symmetry, matching, lining up, linked parts and drag guides |
 | `src/original.js` | The wooden castle as a parts list |
+| `src/famous.js` | Famous castles as parts lists |
 | `src/export.js` | STL, 3MF, and a Bambu Studio project for the P2S with supports, brim and support blockers |
 | `src/main.js` | The editor |
 

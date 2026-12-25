@@ -68,10 +68,11 @@ export function mirrorCopy(doc, ids, axis, c, newId) {
   return first.map(p => map.get(p.id));
 }
 
-/** change a tower's deck height and take whatever stands on it along */
+/** change a tower's deck height, or a house's height, and take whatever stands on it along */
 export function setTop(doc, o, deck) {
-  const was = o.deck; o.deck = Math.min(240, Math.max(layout(doc).parts.get(o.id).base + 8, r2(deck)));
-  for (const q of doc.parts) if (q.base === o.id) { if (q.kind === 'tower') setTop(doc, q, q.deck + o.deck - was); else q.height = r2(q.height + o.deck - was); }
+  const key = p => p.kind === 'house' ? 'height' : 'deck', k = key(o), was = o[k], i = layout(doc).parts.get(o.id);
+  o[k] = Math.min(k === 'height' ? 245 : 240, Math.max(i.base + (k === 'height' ? i.half + (o.solid ? .5 : 12) : 8), r2(deck)));
+  const by = o[k] - was, carry = id => { for (const q of doc.parts) if (q.base === id && q.kind !== 'leanto') { q[key(q)] = r2(q[key(q)] + by); carry(q.id); } }; carry(o.id);
 }
 const SHAPE = { tower: ['nx', 'ny', 'overhang'], house: ['w', 'd', 'ridge'], yard: ['w', 'd', 'h'], leanto: ['w', 'd'], opening: ['w', 'h', 'arch'] };
 /** give the other parts the key part's size, height or windows. Parts stay centered where they are. */

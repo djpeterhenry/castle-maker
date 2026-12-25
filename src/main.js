@@ -6,6 +6,7 @@ import model from './p2s/3dmodel.model.txt?raw';
 import { W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt } from './layout.js';
 import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addAt, addLadder, freeSpans, GATE, DOOR, DECKDOOR, WINDOW, SLIT } from './generate.js';
 import { original } from './original.js';
+import { FAMOUS } from './famous.js';
 import { rng } from './stone.js';
 import { symmetrize, halfOf, centerLine, twin, mirrorCopy, setTop as raise, match, syncLinks, alignTo, spread, snapTo, free, mid } from './align.js';
 import { place, stl, threeMf, p2s } from './export.js';
@@ -238,18 +239,19 @@ function pull(o, ray) {
   const w = dragging.which, at = dragging.at, s = dragging.start, i = dragging.info, dir = w === 'up' ? v3(0, 0, 1) : w === 'E' ? v3(1, 0, 0) : w === 'W' ? v3(-1, 0, 0) : w === 'N' ? v3(0, 1, 0) : v3(0, -1, 0);
   const a = dir, b = ray.direction, r = at.clone().sub(ray.origin), ab = a.dot(b), den = 1 - ab * ab; if (den < 1e-3) return;
   const t = (ab * b.dot(r) - a.dot(r)) / den;                      // how far along the handle's line the pointer is
-  if (w === 'up') { const k = o.kind === 'tower' ? 'deck' : 'height', level = doc.parts.find(q => q !== o && q.kind === o.kind && Math.abs(q[k] - s[k] - t) < 1.3 && !q.id.startsWith(o.id.replace(/[~^]/g, '') + '~')); if (o.kind !== 'leanto') clearTimeout(noteTimer), dragging.level = level ? `Same height as ${level.name}` : ''; if (o.kind === 'tower') setTop(o, level ? level.deck : Math.round(s.deck + t)); else if (o.kind === 'house') o.height = level ? level.height : Math.round(s.height + t); else o.h = Math.round(s.h + t); }
+  if (w === 'up') { const k = o.kind === 'tower' ? 'deck' : 'height', level = doc.parts.find(q => q !== o && q.kind === o.kind && Math.abs(q[k] - s[k] - t) < 1.3 && !q.id.startsWith(o.id.replace(/[~^]/g, '') + '~')); if (o.kind !== 'leanto') clearTimeout(noteTimer), dragging.level = level ? `Same height as ${level.name}` : ''; if (o.kind === 'tower') setTop(o, level ? level.deck : Math.round(s.deck + t)); else if (o.kind === 'house') setTop(o, level ? level.height : Math.round(s.height + t)); else o.h = Math.round(s.h + t); }
   else if (o.kind === 'leanto') o.d = r1(Math.round((s.d + t) * 2) / 2);
   else if (o.kind === 'tower') { const k = w === 'E' || w === 'W' ? 'nx' : 'ny'; o[k] = clamp(s[k] + Math.round(t / P), 3, 36); if (w === 'W') o.x = r1(s.x - (o.nx - s.nx) * P); if (w === 'S') o.y = r1(s.y - (o.ny - s.ny) * P); }
   else { const k = w === 'E' || w === 'W' ? 'w' : 'd'; o[k] = r1(Math.max(8, Math.round((s[k] + t) * 2) / 2)); if (w === 'W') o.x = r1(s.x - (o.w - s.w)); if (w === 'S') o.y = r1(s.y - (o.d - s.d)); }
   limit(o);
 }
 const setTop = (o, deck) => raise(doc, o, deck);
+const standsOn = (p, id) => { for (let n = 0; p && n < 40; n++) { if (p.id === id) return true; p = doc.parts.find(q => q.id === p.base); } return false; };
 /** keep sizes buildable */
 function limit(o) {
   const L = layout(doc);
   if (o.kind === 'tower') { o.nx = clamp(Math.round(o.nx), 3, 36); o.ny = clamp(Math.round(o.ny), 3, 36); o.overhang = clamp(o.overhang, 0, Math.min(6, (topLen(Math.min(o.nx, o.ny)) - 6) / 2)); }
-  else if (o.kind === 'house') { o.w = clamp(o.w, 8, 120); o.d = clamp(o.d, 8, 120); o.height = clamp(o.height, L.parts.get(o.id).base + (o.ridge === 'peak' ? Math.min(o.w, o.d) : o.ridge === 'x' ? o.d : o.w) / 2 + 12, 245); }
+  else if (o.kind === 'house') { o.w = clamp(o.w, 8, 120); o.d = clamp(o.d, 8, 120); o.height = clamp(o.height, L.parts.get(o.id).base + (o.ridge === 'peak' ? Math.min(o.w, o.d) : o.ridge === 'x' ? o.d : o.w) / 2 + (o.solid ? .5 : 12), 245); o.eaves = o.eaves === undefined ? undefined : clamp(o.eaves, 1, 6); }
   else if (o.kind === 'yard') { o.w = clamp(o.w, 8, 246); o.d = clamp(o.d, 8, 246); o.h = clamp(o.h, .8, 6); }
   else if (o.kind === 'leanto') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 6, len)); o.u = r1(clamp(o.u, -(len - o.w) / 2, (len - o.w) / 2)); o.d = clamp(o.d, 4, 30); o.h = r1(clamp(o.h, o.d * .64 + 6, h.z1 - h.base - 3)); }
   else if (o.kind === 'opening') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 1, Math.max(1, len - 5.6))); const m = Math.max(0, (len - o.w) / 2 - 2.8); o.u = r1(clamp(o.u, -m, m)); const top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.h = r1(clamp(o.h, 1, top - 2)); if (o.z !== 'deck') o.z = r1(clamp(o.z, 0, Math.max(0, top - o.h - 1.5))); }
@@ -329,10 +331,12 @@ function leftPanel() {
     el('p', { className: 'dim', textContent: gen.variety === 0 ? 'Variety 0: plain and regular.' : gen.variety < 6 ? 'Variety adds pointed roofs, side blocks, sheds, gatehouse styles and mixed tower heights.' : 'High variety also makes walls of different heights and mixes tower styles along them.' }),
     row('Towers and houses', seg(gen.auto, [[true, 'Auto'], [false, 'Choose']], k => { if (gen.auto && !k) { gen.towers = Math.max(few, n.towers); gen.houses = n.houses; } gen.auto = k; runGen(); })),
     ...(gen.auto ? [] : [live('towers', 'Towers', few, 20, 'All towers and turrets, including corner, wall and keep towers'), live('houses', 'Houses', 0, 16, 'All houses with an upper room; sheds and gatehouses are extra')]),
-    el('p', { className: 'dim', textContent: tally + (!gen.auto && few ? ' Towers include the four corner ones.' : '') }), genSym, row('Seed', seed, 'seed'),
+    el('p', { className: 'dim', textContent: FAMOUS.some(c => c.name === doc.name) ? 'Used for the next generated castle.' : tally + (!gen.auto && few ? ' Towers include the four corner ones.' : '') }), genSym, row('Seed', seed, 'seed'),
     btn('New castle', () => { gen.seed = 1 + Math.floor(Math.random() * 99999); runGen(); }, { className: 'main wide' }),
     btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 10), height: r(1, 8), variety: r(1, 10), auto: true, towers: gen.towers, houses: gen.houses, symmetric: Math.random() < .3 }; runGen(); }, { className: 'wide' }),
     btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
+    el('h2', { textContent: 'Famous castles' }), ...FAMOUS.map(c => btn(c.name, () => { const d = c.make(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide', title: c.about })),
+    el('p', { className: 'dim', textContent: FAMOUS.find(c => c.name === doc.name)?.about || 'Simplified to square blocks. Change them like any other castle.' }),
     el('h2', { textContent: 'Add' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['block', 'Block'], ['wall', 'Wall'], ['house', 'House'], ['leanto', 'Lean-to'], ['yard', 'Yard floor']].map(([k, t]) => btn(t, () => add(k)))),
     el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. To add windows, doors, arrow slits or ladders, click a wall.' }));
 }
@@ -341,9 +345,9 @@ function inspector(o) {
   const set = k => v => { resize(o, () => { o[k] = v; limit(o); }); settle(); refresh(false); }, L = layout(doc), i = L.parts.get(o.id), out = [];
   const nm = el('input', { type: 'text', value: o.name || '', id: 'pname' }); nm.onchange = () => { o.name = nm.value; commit(); }; out.push(row('Name', nm, 'pname'));
   const hatch = () => choose('Hatch and inside ladder', o.hatch || '', [['', 'None'], ...SIDE_NAMES], v => { o.hatch = v || null; });
-  const stands = () => choose('Stands on', String(o.base || ''), [['', 'Ground'], ...doc.parts.filter(p => p.kind === 'tower' && p.id !== o.id && p.base !== o.id).map(p => [p.id, p.name + ' deck'])], v => { const was = i.base; o.base = v || 0; const d = layout(doc).parts.get(o.id).base - was; if (o.kind === 'tower') setTop(o, r1(o.deck + d)); else o.height = r1(o.height + d); });
+  const stands = () => choose('Stands on', String(o.base || ''), [['', 'Ground'], ...doc.parts.filter(p => (p.kind === 'tower' || p.kind === 'house') && !standsOn(p, o.id)).map(p => [p.id, p.name + (p.kind === 'tower' ? ' deck' : ' walls')])], v => { const was = i.base; o.base = v || 0; const d = layout(doc).parts.get(o.id).base - was; setTop(o, r1((o.kind === 'tower' ? o.deck : o.height) + d)); });
   if (o.kind === 'tower') out.push(slider('Blocks east', o.nx, 3, 24, 1, set('nx')), slider('Blocks north', o.ny, 3, 24, 1, set('ny')), slider('Deck height', o.deck, 10, 130, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Overhang', o.overhang, 0, 6, .2, set('overhang')), stands(), hatch());
-  if (o.kind === 'house') out.push(slider('Width', o.w, 8, 60, .5, set('w')), slider('Depth', o.d, 8, 60, .5, set('d')), slider('Height', o.height, 20, 140, 1, set('height')), choose('Roof ridge', o.ridge, [['x', 'East to west'], ['y', 'North to south'], ['peak', 'Pointed']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), stands(), hatch());
+  if (o.kind === 'house') out.push(slider('Width', o.w, 8, 120, .5, set('w')), slider('Depth', o.d, 8, 120, .5, set('d')), slider('Height', o.height, 20, 140, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Eaves', o.eaves ?? 2, 1, 6, .5, set('eaves')), choose('Roof ridge', o.ridge, [['x', 'East to west'], ['y', 'North to south'], ['peak', 'Pointed']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), check('Solid, no room inside', !!o.solid, v => { o.solid = v || undefined; limit(o); }), stands(), hatch());
   if (o.kind === 'leanto') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -30, 30, .5, set('u')), slider('Width', o.w, 6, 60, .5, set('w')), slider('Depth', o.d, 4, 24, .2, set('d')), slider('Height', o.h, 10, 60, .5, set('h')));
   if (o.kind === 'yard') out.push(slider('Width', o.w, 8, 240, .5, set('w')), slider('Depth', o.d, 8, 240, .5, set('d')), slider('Thickness', o.h, .8, 6, .2, set('h')));
   if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), check('Arched', !!o.arch, v => { o.arch = v; })); }
