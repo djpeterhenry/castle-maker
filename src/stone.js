@@ -151,19 +151,24 @@ function carveFlat(M3, T, tag, pl) {
 const SD = .5, STEP = .36, ROWS = 3.1, WIDE = 3.4, SLOT = .5, CAP = 1.7;   // groove depth, drop at each row, row spacing, shingle width, gap, ridge tile
 
 function planRoofs(M3, T, g, tags, L, seed, bent) {
-  const V = g.vertProperties, np = g.numProp, planes = new Map(), out = [];
+  const V = g.vertProperties, np = g.numProp, tris = [], planes = [], out = [];
   for (let r = 0; r < g.runOriginalID.length; r++) {
     const t = tags.get(g.runOriginalID[r]); if (t?.mat !== 'roof') continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
       if (bent.has(i)) continue;
       const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; }), c = cross([0, 1, 2].map(k => q[1][k] - q[0][k]), [0, 1, 2].map(k => q[2][k] - q[0][k])), l = Math.hypot(...c);
-      if (l < 1e-5) continue; const n = c.map(v => v / l); if (n[2] < .3 || n[2] > .98) continue;      // sloped and facing up
-      const key = [t.part, ...n.map(v => Math.round(v * 50) + 0)].join('|');       // + 0 so that -0 and 0 are the same face
-      if (!planes.has(key)) planes.set(key, { part: t.part, l: 0, raw: [] }); const pl = planes.get(key); pl.raw.push(q);
-      if (l > pl.l) { const h = Math.hypot(n[0], n[1]), up = [-n[0] * n[2] / h, -n[1] * n[2] / h, h]; Object.assign(pl, { l, n, up, u: cross(up, n), d: dot(n, q[0]) }); }
+      if (l > 1e-5) tris.push({ part: t.part, q, l, n: c.map(v => v / l) });
     }
   }
-  for (const [key, { part, n, up, u, d, raw }] of planes) {
+  // Biggest first, each joins the face it lies on. Sorting by rounded tilt instead would split a roof whose tilt falls between two steps
+  for (const { part, q, l, n } of tris.sort((a, b) => b.l - a.l)) {
+    const on = planes.find(p => p.part === part && dot(p.n, n) > .9 && q.every(v => Math.abs(dot(p.n, v) - p.d) < .02)); if (on) { on.raw.push(q); continue; }
+    if (n[2] < .3 || n[2] > .98) continue;                         // sloped and facing up
+    const h = Math.hypot(n[0], n[1]), up = [-n[0] * n[2] / h, -n[1] * n[2] / h, h];
+    planes.push({ part, n, up, u: cross(up, n), d: dot(n, q[0]), raw: [q] });
+  }
+  for (const { part, n, up, u, d, raw } of planes) {
+    const key = [part, ...n.map(v => Math.round(r4(v) * 50) + 0)].join('|');       // + 0 so that -0 and 0 are the same face
     const reg = joined(M3, T, raw.map(q => q.map(v => [dot(v, u), dot(v, up)]))); if (reg.area() < 2) continue;
     out.push({ type: 'roof', part, seed: hash(key + seed), n, up, u, d, polys: reg.toPolygons(), cap: L.parts.get(part).p.kind === 'house' ? CAP : 0 });
   }
