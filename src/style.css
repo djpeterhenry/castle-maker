@@ -18,9 +18,9 @@ h2 { font: 600 14px/1.2 Georgia, serif; margin: 0 0 8px; } h2:not(:first-child) 
 .num { display: flex; gap: 6px; align-items: center; min-width: 0; } .num input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); } .num input[type=number] { width: 54px; }
 input[type=number], input[type=text], select { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; width: 100%; font-variant-numeric: tabular-nums; }
 input[type=number]::-webkit-inner-spin-button { display: none; } input[type=checkbox] { accent-color: var(--accent); justify-self: start; }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; } .wide { width: 100%; margin-top: 8px; } p.dim { color: var(--dim); margin: 6px 0; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 5px; } .grid button { padding: 5px 4px; } .wide { width: 100%; margin-top: 8px; } p.dim { color: var(--dim); margin: 6px 0; }
 .list button { display: block; width: 100%; text-align: left; border-color: transparent; background: none; padding: 3px 8px; } .list button.kid { padding-left: 22px; color: var(--dim); } .list button.on { background: var(--ink); color: var(--panel); }
 .list button.too { background: color-mix(in srgb, #2f7fb8 22%, transparent); }
 .grid button.on { background: var(--ink); color: var(--panel); }
 #right { width: 256px; } #right .seg button { padding: 5px 2px; font-size: 12px; } #right .row { grid-template-columns: 76px 1fr; } #right .row:has(.seg) { grid-template-columns: 58px 1fr; }
-#left p.dim { font-size: 12px; margin: 4px 0 8px; } #left .seg button { padding: 5px 4px; }
+#left p.dim { font-size: 12px; margin: 4px 0 8px; } #left .seg button { padding: 5px 2px; font-size: 12px; } #left .row:has(.seg) { grid-template-columns: 66px minmax(0, 1fr); }
