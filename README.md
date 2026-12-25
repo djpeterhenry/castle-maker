@@ -1,6 +1,6 @@
 # Castle Maker
 
-Generate toy castles, change them by hand, and print them. The style comes from a small wooden castle: square towers with overhanging battlements, gabled houses, lean-tos, arched gates and ladders, all hollow and open underneath.
+Generate toy castles, change them by hand, and print them. The style comes from a small wooden castle: square or round towers with overhanging battlements, gabled houses, lean-tos, arched gates and ladders, all hollow and open underneath.
 
 ## Run it
 
@@ -12,7 +12,9 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 ## Controls worth knowing
 
 - **Towers and houses**: Auto picks numbers that suit the size. Choose sets the totals to aim for, and the panel says so when they don't all fit.
-- **Famous castles**: the White Tower (Tower of London), Bodiam and Himeji, simplified to square blocks and ready to edit.
+- **Famous castles**: the White Tower (Tower of London), Bodiam, Himeji, Dover, Bunratty, Neuschwanstein, Carcassonne and Eltz, simplified and ready to edit.
+- **Tower shape**: Square, Mixed or Round for generated castles. Any tower can also be switched in its own panel, and any house can have a steeper roof or a cone.
+- **Hanging turret**: grows out of a wall or corner on a pointed foot, so it prints without support.
 - **Variety**: how often unusual features turn up. 0 is plain and regular; above 5, walls differ in height and tower styles mix.
 - **Windows, doors, arrow slits, ladders**: click the wall where you want one, then press its button. Shift-click several parts to add to all of them.
 - **Sloped overhangs**: 45° undersides, so the battlements need no support beneath them.

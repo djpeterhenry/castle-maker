@@ -25,7 +25,7 @@ const widest = s => s.reduce((a, b) => !a || b[1] - b[0] > a[1] - a[0] ? b : a, 
 const ROOM = 232, HIGH = 246;                                     // widest and tallest print that fits the P2S with a brim
 let LIMIT = ROOM, mirrored = false;                               // the same in castle units: a castle printed at 75% can be a third bigger
 export const roomFor = scale => Math.min(420, Math.max(110, ROOM / (scale / 100)));
-export const isTower = p => /tower|turret/i.test(p.name || ''), isHouse = p => p.kind === 'house' && !isTower(p) && p.name !== 'Gatehouse';
+export const isTower = p => /tower|turret/i.test(p.name || ''), isHouse = p => p.kind === 'house' && !isTower(p) && !['Gatehouse', 'Cone roof'].includes(p.name);
 /** towers and houses in a castle, the way the Towers and Houses settings count them */
 export const counts = doc => ({ towers: doc.parts.filter(isTower).length, houses: doc.parts.filter(isHouse).length });
 /** tall castles get taller faster, walls stay lower than towers */
@@ -48,7 +48,7 @@ export function placeHouse(doc, hostId, side, R, { len, rise, k = 2, within = nu
   for (const a of spots) for (const l of [len, len * .75]) {
     const u0 = a * P - f.len / 2, r = sideRect(f, u0, u0 + wide, -W, l - W);
     const part = { id: newId(doc), kind: 'house', name: 'House', x: r1(r.x0), y: r1(r.y0), base: h.p.base || 0, w: r1(r.x1 - r.x0), d: r1(r.y1 - r.y0), height: r1(h.deck + rise), ridge: shape === 'peak' ? 'peak' : (shape === 'across') === !!f.ax ? 'x' : 'y', floor: 'deck', hatch: null };
-    const low = infoOf(doc, part).half + 15; if (rise < low) part.height = r1(h.deck + low);      // leave headroom upstairs
+    const low = infoOf(doc, part).rise + 15; if (rise < low) part.height = r1(h.deck + low);      // leave headroom upstairs
     const i = infoOf(doc, part);
     if (within && !inside(i.body, within)) continue;
     if (clearOf(L, i, [hostId], 2)) { doc.parts.push(part); return part; }
@@ -347,6 +347,7 @@ function suggest(o) {
 export const FEWEST = { compact: 0, rambling: 0, courtyard: 4, grand: 4 };                 // courtyards always have their corner towers
 /**
  * options: seed, type 'compact'|'rambling'|'courtyard'|'grand', size 1-10 (10 fills the plate), height 1-10, variety 0-10, symmetric,
+ * round: 'square' (the default), 'mixed' or 'round' towers,
  * towers and houses: totals to aim for, or null to let the generator choose.
  * Tries a few variations and keeps the one closest to the numbers asked for.
  */
@@ -366,8 +367,23 @@ function attempt(o, style, k) {
   let doc = emptyDoc({ ...style, seed: hash(o.seed) % 9999 + 1 }); nextId = 1; const N = rng(hash('name' + o.seed + o.type)); doc.name = pick(N, A) + pick(N, B);
   if (o.type === 'courtyard' || o.type === 'grand') courtyard(doc, R, o, o.type === 'grand'); else if (o.type === 'rambling') rambling(doc, R, o); else compact(doc, R, o);
   if (o.symmetric) { doc = tidyMirror(doc); doc.sym = { x: 0 }; }
+  if (o.round && o.round !== 'square') roundOff(doc, o);
   const L = layout(doc); doc.features = doc.features.filter(f => f.kind === 'ladder' ? ladderAt(L, f) : openingAt(L, f));
   return dropLoose(doc);
+}
+/** turn square towers round, where they stay joined to everything they touch, and give some of them a cone roof */
+function roundOff(doc, o) {
+  const all = o.round === 'round';
+  for (const p of doc.parts.filter(p => p.kind === 'tower' && isTower(p) && p.nx === p.ny && p.nx >= 4)) {
+    const R = rng(hash('round' + o.seed + p.id.replace(/[~^]/g, ''))); if (R() > (all ? 1 : .5)) continue; const roof = R() < (all ? .5 : .4);
+    const before = layout(doc), was = before.parts.get(p.id), old = { round: p.round, hatch: p.hatch }, mine = doc.features.filter(f => f.host === p.id), us = mine.map(f => f.u);
+    const near = before.infos.filter(j => j !== was && (hits(was.body, j.top, .2) || hits(was.top, j.body, .2))), works = L => doc.features.map(f => !!(f.kind === 'ladder' ? ladderAt(L, f) : openingAt(L, f)));
+    p.round = true; p.hatch = null; mine.forEach(f => { f.u = 0; });
+    const after = layout(doc), i = after.parts.get(p.id), a = works(before), b = works(after), clash = mine.some((f, k) => mine.some((g, m) => m > k && f.side === g.side && (f.kind === 'ladder' || g.kind === 'ladder' || (() => { const x = openingAt(after, f), y = openingAt(after, g); return !x || !y || x.z0 < y.z1 + 2 && y.z0 < x.z1 + 2; })())));
+    if (clash || a.some((v, k) => v && !b[k]) || near.some(j => j.p.host === p.id || !(hits(i.body, j.body, 1.6) || (j.p.kind === 'tower' && hits(i.body, j.top, 1.6)) || (Math.abs(j.base - i.deck) < .1 && inside(j.body, i.top))))) { Object.assign(p, old); mine.forEach((f, k) => { f.u = us[k]; }); continue; }
+    if (!roof || mine.some(f => f.kind === 'ladder') || doc.parts.some(q => q.base === p.id) || after.infos.some(j => j !== i && j.p.kind !== 'yard' && j.crown > i.deck && hits(i.top, j.top))) continue;
+    const w = r1(topLen(p.nx) - 2 * W - .8), t = i.top; doc.parts.push({ id: p.id + 'c', kind: 'house', name: 'Cone roof', x: r1((t.x0 + t.x1 - w) / 2), y: r1((t.y0 + t.y1 - w) / 2), base: p.id, w, d: w, height: r1(p.deck + 9.4 + w * .8), ridge: 'cone', pitch: 1.6, eaves: 1.4, floor: null, hatch: null, solid: true });
+  }
 }
 /** mirror west onto east; anything on the center line that now bumps into its new neighbors goes */
 function tidyMirror(doc) {

@@ -1,6 +1,6 @@
 // Carves the walls into rows of slightly uneven stones. Joints are cut inward, so sizes don't change.
 // Roofs get overlapping shingles the same way. Ladders, floors and rooms stay smooth.
-import { W, PH, MH, FL, LW, sideOf, openingAt, ladderAt } from './layout.js';
+import { W, PH, MH, FL, LW, circle, sideOf, openingAt, ladderAt } from './layout.js';
 const D = .5, GT = .72, GB = .34;             // joint depth, width at the face, width at the bottom
 const JIT = .13, LEN = 4.3, ROW = 2.87;       // corner wobble, typical stone length, row height
 const LAP = .35;                              // how far each course under an overhang steps in; the step itself is upright
@@ -25,15 +25,16 @@ const joined = (M3, T, tris) => T(T(T(T(new M3.CrossSection(tris)).offset(.01, '
 export function carve(M3, T, tag, solid, tags, doc, L) {
   const { Manifold, CrossSection } = M3, seed = doc.style.seed || 1;
   // every flat, upright wall face of the finished castle, grouped by plane and part
-  const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map();
+  const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map(), bent = curved(g, tags, L);
   for (let r = 0; r < g.runOriginalID.length; r++) {
     const t = tags.get(g.runOriginalID[r]); if (!t || t.mat !== 'wall' && t.mat !== 'slope') continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
       const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; });
+      if (bent.has(i)) continue;
       if (t.mat === 'slope') {                                     // the slope under an overhang: v runs up along it
         const c = cross(sub(q[1], q[0]), sub(q[2], q[0])), l = Math.hypot(...c); if (l < 1e-5) continue; const n = c.map(v => v / l), ax = Math.abs(n[0]) > .1 ? 0 : 1; if (n[2] > -.1 || n[2] < -.98) continue;
         const s = Math.sign(n[ax]), up = [0, 0, 0]; up[ax] = s * -n[2]; up[2] = Math.abs(n[ax]);
-        const key = [t.part, 'slope', ax, s].join('|'); if (!planes.has(key)) planes.set(key, { part: t.part, ax, s, n, up, d: dot(n, q[0]), tris: [] });
+        const key = [t.part, 'slope', ax, s, ...L.parts.get(t.part).p.hang ? [Math.round(dot(n, q[0]))] : []].join('|'); if (!planes.has(key)) planes.set(key, { part: t.part, ax, s, n, up, d: dot(n, q[0]), tris: [] });
         planes.get(key).tris.push(ccw(q.map(v => [v[1 - ax], dot(v, up)]))); continue;
       }
       for (const ax of [0, 1]) if (Math.abs(q[0][ax] - q[1][ax]) < 1e-3 && Math.abs(q[0][ax] - q[2][ax]) < 1e-3) {
@@ -111,18 +112,20 @@ export function carve(M3, T, tag, solid, tags, doc, L) {
     if (pl.up) for (let k = 0; k < 3; k++) { m[4 + k] = pl.up[k]; m[8 + k] = pl.n[k]; m[12 + k] = pl.n[k] * pl.d; } else { m[6] = 1; m[8 + pl.ax] = pl.s; m[12 + pl.ax] = pl.c; }
     joints.push(T(cut.transform(m)));
   }
-  if (doc.style.shingles !== false) joints.push(...shingles(M3, T, tag, g, tags, L, seed));
+  if (doc.style.shingles !== false) joints.push(...shingles(M3, T, tag, g, tags, L, seed, bent));
+  joints.push(...carveRound(M3, T, tag, bent, doc, L, rowsOf, special, seed));
   return joints.length ? T(Manifold.union(joints)) : null;
 }
 
 const SD = .5, STEP = .36, ROWS = 3.1, WIDE = 3.4, SLOT = .5, CAP = 1.7;   // groove depth, drop at each row, row spacing, shingle width, gap, ridge tile
 
 /** what to cut away from every sloped roof face to leave rows of shingles, each row lapping the one below */
-function shingles(M3, T, tag, g, tags, L, seed) {
+function shingles(M3, T, tag, g, tags, L, seed, bent) {
   const { Manifold, CrossSection } = M3, V = g.vertProperties, np = g.numProp, planes = new Map(), out = [];
   for (let r = 0; r < g.runOriginalID.length; r++) {
     const t = tags.get(g.runOriginalID[r]); if (t?.mat !== 'roof') continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
+      if (bent.has(i)) continue;
       const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; }), c = cross([0, 1, 2].map(k => q[1][k] - q[0][k]), [0, 1, 2].map(k => q[2][k] - q[0][k])), l = Math.hypot(...c);
       if (l < 1e-5) continue; const n = c.map(v => v / l); if (n[2] < .3 || n[2] > .98) continue;      // sloped and facing up
       const key = [t.part, ...n.map(v => Math.round(v * 50) + 0)].join('|');       // + 0 so that -0 and 0 are the same face
@@ -145,6 +148,96 @@ function shingles(M3, T, tag, g, tags, L, seed) {
     if (cap) line(5.2, 0, (a, c) => S.push(T(T(Manifold.cube([c - a, cap + 2, SD + 1])).translate([a, v1 - cap, -SD - .2]))));
     const cut = T(tag(T(T(reg.extrude(SD + .05)).translate([0, 0, -SD])), pl.part, 'gap').subtract(tag(T(Manifold.union(S)), pl.part, 'shingle')));
     out.push(T(cut.transform([...pl.u, 0, ...pl.up, 0, ...pl.n, 0, ...pl.n.map(v => v * pl.d), 1])));
+  }
+  return out;
+}
+
+// ---------- round towers and cones ----------
+/** the triangles of round walls, cones and the slopes under round overhangs, grouped by surface; keyed by where they start in the mesh */
+function curved(g, tags, L) {
+  const V = g.vertProperties, np = g.numProp, at = new Map(), all = []; at.groups = new Map();
+  for (let r = 0; r < g.runOriginalID.length; r++) {
+    const t = tags.get(g.runOriginalID[r]), i = t && L.parts.get(t.part), N = i?.body.round; if (!N || !['wall', 'slope', 'roof'].includes(t.mat)) continue;
+    const c = circle(i.body), da = 2 * Math.PI / N;
+    for (let k = g.runIndex[r]; k < g.runIndex[r + 1]; k += 3) {
+      const q = [0, 1, 2].map(m => { const v = g.triVerts[k + m] * np; return [V[v] - c.x, V[v + 1] - c.y, V[v + 2]]; }), x = cross(sub(q[1], q[0]), sub(q[2], q[0])), l = Math.hypot(...x); if (l < 1e-9) continue;
+      const mx = (q[0][0] + q[1][0] + q[2][0]) / 3, my = (q[0][1] + q[1][1] + q[2][1]) / 3, f = Math.floor(Math.atan2(my, mx) / da), a = (f + .5) * da, n = x.map(v => v / l), out = n[0] * Math.cos(a) + n[1] * Math.sin(a);
+      if (Math.abs(n[2]) > .99 && l > 1e-3) continue; all.push({ k, t, c, N, da, q, l, n, f, a, out, reach: q.map(v => (v[0] * Math.cos(a) + v[1] * Math.sin(a)) / Math.cos(da / 2)) });      // reach = the round radius each corner belongs to
+    }
+  }
+  // the biggest triangles define the surfaces; slivers have shaky directions, so they go wherever their corners lie
+  for (const { k, t, c, N, da, q, l, n, f, a, out, reach } of all.sort((p, r) => r.l - p.l)) {
+    const s = Math.sign(out) || 1, h = Math.hypot(n[0], n[1]); if (t.mat === 'roof') at.set(k, null);
+    let gr = [...at.groups.values()].find(o => o.part === t.part && o.mat === t.mat && (o.s === s || l < .02) && q.every((v, m) => Math.abs(o.R(v[2]) - reach[m]) < .02));
+    if (!gr) {
+      if (l < .05 || Math.abs(out) < .9995 * h || (t.mat === 'wall') !== Math.abs(n[2]) < .01 || t.mat === 'roof' && n[2] < .2 || t.mat === 'slope' && n[2] > -.1) continue;
+      const slope = t.mat === 'wall' ? 0 : -n[2] / out / Math.cos(da / 2), R0 = reach[0] - slope * q[0][2], key = [t.part, t.mat, s, slope.toFixed(2), R0.toFixed(1), at.groups.size].join('|');
+      at.groups.set(key, gr = { key, part: t.part, mat: t.mat, s, c, N, da, R: z => R0 + slope * z, nz: t.mat === 'wall' ? 0 : n[2], nh: t.mat === 'wall' ? 1 : h, lo: Infinity, hi: -Infinity, facets: new Map() });
+    }
+    const S = gr.s, m = [Math.cos(a) * S * gr.nh, Math.sin(a) * S * gr.nh, gr.nz], up = [-Math.cos(a) * S * gr.nz, -Math.sin(a) * S * gr.nz, gr.nh]; if (!gr.facets.has(f)) gr.facets.set(f, { n: m, up, u: cross(up, m), d: dot(m, q[0]), tris: [] });
+    const fc = gr.facets.get(f); fc.tris.push(ccw(q.map(v => [dot(v, fc.u), dot(v, fc.up)]))); for (const v of q) { gr.lo = Math.min(gr.lo, v[2]); gr.hi = Math.max(gr.hi, v[2]); }
+    at.set(k, gr.key);
+  }
+  return at;
+}
+function carveRound(M3, T, tag, bent, doc, L, rowsOf, special, seed) {
+  const { Manifold, CrossSection } = M3, out = [];
+  for (const gr of bent.groups.values()) {
+    if (gr.mat === 'roof' && doc.style.shingles === false) continue;
+    const { c, da, s, nz, nh, lo, hi } = gr, rnd0 = rng(hash(gr.key + seed)), rnd = (a, b) => a + (b - a) * rnd0(), deep = gr.mat === 'roof' ? SD : D, S = [], e = deep + .2; if (hi - lo < .5) continue;
+    const chord = a => Math.cos(da / 2) / Math.cos(((a % da) + da) % da - da / 2);
+    /** a point on the surface at angle a and height z, moved w outward from the face */
+    const pt = (a, z, w) => { const r = Math.max(.01, gr.R(z)) * chord(a) + w * s * nh; return [c.x + r * Math.cos(a), c.y + r * Math.sin(a), z + w * nz]; };
+    const arc = (a, b) => { const r = [a]; for (let k = Math.ceil(a / da + .02); k * da < b - .02 * da; k++) r.push(k * da); r.push(b); return r; };
+    const line = (a, b, z, w) => arc(a, b).map(q => pt(q, z, w));
+    /** one course: fn(a, b) for each piece, spread evenly or unevenly around the whole ring */
+    const around = (z, wide, shift, uneven, fn) => {
+      const n = Math.max(5, Math.round(2 * Math.PI * Math.max(.1, gr.R(z)) / wide)), f = Array.from({ length: n }, () => 1 + (uneven ? rnd(-uneven, uneven) : 0)), sum = f.reduce((x, y) => x + y); let a = shift; for (const v of f) { const b = a + v / sum * 2 * Math.PI; fn(a, b); a = b; }
+    };
+    const up = v => v * nh, len = (hi - lo) / nh;                   // along the slant -> height
+    if (gr.mat === 'wall') {
+      const info = L.parts.get(gr.part), Z = rowsOf(info), crest = info.p.kind === 'tower' ? info.zb + PH : null;      // no upright joints across the battlement blocks
+      for (let i = 0; i + 1 < Z.length; i++) {
+        let z0 = Z[i], z1 = Z[i + 1]; if (z1 <= lo + .01 || z0 >= hi - .01) continue; if (z0 <= lo + .01) z0 = lo - 2; if (z1 >= hi - .01) z1 = hi + 2; const R = gr.R(z0);
+        around(z0, LEN, rnd(0, 6), .33, (a, b) => {
+          const whole = crest !== null && z0 > crest - .1, w = whole ? .05 : rnd(.02, .2), j = () => whole ? 0 : rnd(-JIT, JIT), g = whole ? 0 : GB / 2 / R, t = whole ? 0 : GT / 2 / R; if (b - a < 2.5 * t) return;
+          S.push(T(Manifold.hull([...line(a + g, b - g, z0 + GB / 2, -e), ...line(a + g, b - g, z1 - GB / 2, -e), ...line(a + t + j() / R, b - t + j() / R, z0 + GT / 2 + j(), -w), ...line(a + t + j() / R, b - t + j() / R, z1 - GT / 2 + j(), -Math.max(.02, w + rnd(-.07, .07)))])));
+        });
+      }
+    } else if (gr.mat === 'slope') {                               // corbel courses: each leans out over the one below
+      const m = Math.max(1, Math.round(len / 2.3)), h = len / m;
+      for (let i = 0; i < m; i++) {
+        const z0 = lo + up(i * h), z1 = lo + up((i + 1) * h), first = !i, last = i === m - 1, Rm = gr.R((z0 + z1) / 2), d = first ? 0 : LAP, zl = first ? z0 - up(gr.R(lo) > 2.5 ? 2 : 0) : z0; if (Rm < 1.6) { S.push(T(Manifold.hull([...line(0, 2 * Math.PI, z0, 0), ...line(0, 2 * Math.PI, z1, 0), ...line(0, 2 * Math.PI, z1, -e)]))); continue; }
+        around((z0 + z1) / 2, LEN, rnd(0, 6), .3, (a, b) => {
+          const w = last ? 0 : rnd(0, .06), g = GB / 2 / Rm, t = GT / 2 / Rm, v = first ? zl : z0 + up(LAP);
+          S.push(T(Manifold.hull([...line(a + t, b - t, v, -d - w), ...line(a + t, b - t, z1, -w), ...line(a + t, b - t, z1 + up(last ? 2 : 0), -w), ...line(a + g, b - g, z1 + up(last ? 2 : e), -e), ...line(a + g, b - g, zl, -e)])));
+        });
+      }
+    } else {                                                       // shingles up to a plain tip
+      const slope = gr.R(1) - gr.R(0), tip = Math.min(hi, hi - (2.1 - Math.min(2.1, gr.R(hi))) / -slope), L2 = (tip - lo) / nh, m = Math.max(1, Math.round(L2 / ROWS)), h = L2 / m;
+      for (let i = 0; i < m; i++) {
+        const z0 = lo + up(i * h), z1 = lo + up((i + 1) * h), Rm = gr.R((z0 + z1) / 2);
+        around((z0 + z1) / 2, WIDE, i * .9 + rnd(0, .3), .12, (a, b) => { const w = rnd(0, .09), g = SLOT / 2 / Rm; S.push(T(Manifold.hull([...line(a + g, b - g, i ? z0 : z0 - up(1), -e), ...line(a + g, b - g, z1 + up(.3), -e), ...line(a + g, b - g, i ? z0 : z0 - up(1), -w), ...line(a + g, b - g, z1 + up(.3), -w - STEP)]))); });
+      }
+      if (tip < hi) S.push(T(Manifold.hull([...line(0, 2 * Math.PI, tip, 0), pt(0, hi, 0), ...line(0, 2 * Math.PI, tip, -e)])));
+    }
+    let set = T(Manifold.union(S));
+    if (gr.mat === 'wall' && s > 0) for (const o of doc.features) {        // a frame around each opening
+      if (o.kind !== 'opening' || o.host !== gr.part) continue; const a = openingAt(L, o); if (!a || a.z1 < lo || a.z0 > hi) continue; const R = gr.R(a.z0), f = a.f; if (Math.abs(f.R - R) > .1) continue;
+      const mid = { E: 0, N: Math.PI / 2, W: Math.PI, S: -Math.PI / 2 }[o.side], turn = o.side === 'N' || o.side === 'W' ? -1 : 1, ang = u => mid + turn * Math.asin(Math.max(-.98, Math.min(.98, u / R)));
+      const mine = special.filter(q => q.ax === f.ax && q.s === f.s && q.c === f.c && q.poly.every(v => Math.abs(v[0] - f.mid - o.u) < o.w / 2 + 3.5 && v[1] > a.z0 - 3 && v[1] < a.z1 + 4)); if (!mine.length) continue;
+      for (const q of mine) {
+        const flat = d => { const p = d ? inset(q.poly, d) : q.poly; return p && p.map(v => [ang(v[0] - f.mid), v[1]]); }, b = flat(GB / 2), t = flat(GT / 2); if (!b || !t) continue; const dense = p => p.flatMap((v, k) => { const n = p[(k + 1) % p.length]; return [0, 1, 2, 3].map(j => [v[0] + (n[0] - v[0]) * j / 4, v[1] + (n[1] - v[1]) * j / 4]); });
+        const O = q.poly.map(v => [ang(v[0] - f.mid), v[1]]), hole = T(Manifold.hull([...dense(O).map(v => pt(v[0], v[1], -e - .3)), ...dense(O).map(v => pt(v[0], v[1], .6))])), w = rnd(.02, .14);
+        set = T(T(set.subtract(hole)).add(T(Manifold.hull([...dense(b).map(v => pt(v[0], v[1], -e)), ...dense(t).map(v => pt(v[0], v[1], -w))]))));
+      }
+    }
+    const faces = []; for (const f of gr.facets.values()) {
+      const reg = T(joined(M3, T, f.tris).offset(.008, 'Miter')); if (reg.area() < .02) continue; const m = [...f.u, 0, ...f.up, 0, ...f.n, 0, c.x + f.n[0] * f.d, c.y + f.n[1] * f.d, f.n[2] * f.d, 1];
+      faces.push(T(T(T(reg.extrude(deep + .05)).translate([0, 0, -deep])).transform(m)));
+    }
+    if (!faces.length) continue; const [cut, kept] = gr.mat === 'roof' ? ['gap', 'shingle'] : ['joint', 'stone'];
+    out.push(T(tag(T(Manifold.union(faces)), gr.part, cut).subtract(tag(set, gr.part, kept))));
   }
   return out;
 }

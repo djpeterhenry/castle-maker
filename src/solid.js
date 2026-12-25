@@ -1,5 +1,5 @@
 // Parts list -> one watertight solid, using Manifold (the engine the original Python scripts use)
-import { W, P, PH, MH, FL, WT, PT, F, RO, RE, RT, LS, LO, LW, layout, sideOf, sideRect, grow, overlap, hits, openingAt, ladderAt } from './layout.js';
+import { W, P, PH, MH, FL, WT, PT, F, RO, RE, RT, LS, LO, LW, layout, circle, sag, sideOf, sideRect, grow, overlap, hits, openingAt, ladderAt } from './layout.js';
 import { carve } from './stone.js';
 
 export function makeBuilder(M3) {
@@ -7,7 +7,8 @@ export function makeBuilder(M3) {
   let bin = [], tags = new Map();
   const T = m => (bin.push(m), m);                                 // everything made here is freed after the build
   const tag = (m, part, mat) => { const o = T(m.asOriginal()); tags.set(o.originalID(), { part, mat }); return o; };
-  const box = (r, z0, z1) => T(T(Manifold.cube([r.x1 - r.x0, r.y1 - r.y0, z1 - z0])).translate([r.x0, r.y0, z0]));
+  const drum = (r, z0, z1, r0, r1) => { const c = circle(r); return T(T(Manifold.cylinder(z1 - z0, r0, r1, r.round)).translate([c.x, c.y, z0])); };      // r0, r1 = radius at the bottom and top
+  const box = (r, z0, z1) => r.round ? drum(r, z0, z1, circle(r).R, circle(r).R) : T(T(Manifold.cube([r.x1 - r.x0, r.y1 - r.y0, z1 - z0])).translate([r.x0, r.y0, z0]));
   const sum = a => a.length === 1 ? a[0] : T(Manifold.union(a));
   const less = (a, b) => b.length ? T(Manifold.difference([a, ...b])) : a;
   /** polygon in (a,b) extruded along c; axes given as unit columns, so any wall direction works */
@@ -31,12 +32,20 @@ export function makeBuilder(M3) {
   function shell(i, L) {                                           // solid outside, before anything is hollowed out
     const id = i.p.id, out = [], b = i.body, z0 = i.base ? i.base - (i.p.solid ? 2.2 : .3) : 0;      // solid gables reach down into the roof they sit on
     if (i.p.kind === 'yard') return [tag(box(b, 0, i.z1), id, 'ground')];
+    if (i.p.hang && i.base) {                                      // a pointed foot under its middle, which should be on a wall
+      const h = Math.min(b.x1 - b.x0, b.y1 - b.y0) / 2, x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2, H = Math.min(h, i.base - .1);
+      out.push(tag(b.round ? drum(b, i.base - H, i.base, h - H, h) : T(Manifold.hull([[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1]].map(([p, q]) => [p, q, i.base]).concat([[x, y, i.base - H]]))), id, 'slope'));
+    }
     if (i.p.kind === 'tower') {
       out.push(tag(box(b, z0, i.deck), id, 'wall'), tag(box(i.top, i.zb, i.deck), id, 'wall'));
       if (L.slope && i.p.overhang > 0) {
         const o = Math.min(i.p.overhang, i.zb - i.base - 1);
         out.push(tag(T(Manifold.hull([box(b, i.zb - o, i.zb), box(i.top, i.zb - .01, i.zb)])), id, 'slope'));
       }
+    } else if (i.p.kind === 'house' && i.p.ridge === 'cone') {
+      const e = i.eave, R = circle(i.top).R;
+      out.push(tag(box(b, z0, i.z1 - 1), id, 'wall'), tag(T(drum(i.top, e - 1, e, R, R).add(drum(i.top, e - .001, i.crown, R, 0))), id, 'roof'));
+      if (L.slope && i.ro > RO) out.push(tag(drum(i.top, e - 1 - i.ro, e - 1, R - i.ro, R), id, 'slope'));
     } else if (i.p.kind === 'house' && i.p.ridge === 'peak') {
       const h = i.half, e = i.eave, t = i.top, a = { x0: b.x0 + h, x1: b.x1 - h, y0: b.y0 + h, y1: b.y1 - h };
       out.push(tag(box(b, z0, i.z1 - 1), id, 'wall'));
@@ -60,7 +69,13 @@ export function makeBuilder(M3) {
       if (j === i || j.p.kind !== 'tower' || !hits(b, grow(j.top, .05), -.01)) continue;
       const o = overlap(b, j.body), ax = o.x <= 0 && o.y > 1 ? 0 : o.y <= 0 && o.x > 1 ? 1 : -1;
       if (ax < 0 || j.base > i.base || j.zb <= i.base) continue;
-      const r = { ...b }, lo = ax ? 'y0' : 'x0', hi = ax ? 'y1' : 'x1';
+      const r = { ...b }, lo = ax ? 'y0' : 'x0', hi = ax ? 'y1' : 'x1'; delete r.round;
+      if (b.round || j.body.round) {                               // round ones only touch in the middle, so reach in further, and only as wide as both
+        const p = ax ? 'x0' : 'y0', q = ax ? 'x1' : 'y1', jb = j.body, up = b[lo] >= jb[hi], wide = Math.min(b.round ? (b[q] - b[p]) * .7 : 1e9, jb.round ? (jb[q] - jb[p]) * .7 : 1e9), m = b.round ? (b[p] + b[q]) / 2 : (jb[p] + jb[q]) / 2;
+        r[p] = Math.max(b[p], jb[p], m - wide / 2); r[q] = Math.min(b[q], jb[q], m + wide / 2); if (r[q] - r[p] < 1) continue;
+        const deep = (s, t) => s.round ? (s[hi] - s[lo]) * .16 + 1 : 1; if (up) { r[hi] = b[lo] + deep(b); r[lo] = jb[hi] - deep(jb); } else { r[lo] = b[hi] - deep(b); r[hi] = jb[lo] + deep(jb); }
+        out.push(tag(box(r, z0, Math.min(j.zb + 1, i.z1 - 1)), id, 'wall')); continue;
+      }
       if (b[lo] >= j.body[hi]) { r[hi] = b[lo] + 1; r[lo] = j.body[hi] - 1; } else { r[lo] = b[hi] - 1; r[hi] = j.body[lo] + 1; }
       out.push(tag(box(r, z0, Math.min(j.zb + 1, i.p.kind === 'leanto' ? i.z1 - 1 : i.z1 - 1)), id, 'wall'));
     }
@@ -75,12 +90,20 @@ export function makeBuilder(M3) {
       if (j.p.kind === 'tower' && i.deck <= j.deck + 2 && i.crown > j.deck + .1) {      // walkways run into each other
         const a = grow(j.top, -W); if (a.x1 - a.x0 < .5 || a.y1 - a.y0 < .5) continue;
         const m = grow(t, -W);                                      // no paper-thin fin where the two walkways nearly meet
-        for (const [lo, hi, p, q] of [['x0', 'x1', 'y0', 'y1'], ['y0', 'y1', 'x0', 'x1']]) if (Math.min(a[q], m[q]) > Math.max(a[p], m[p])) { if (a[lo] > m[hi] && a[lo] - m[hi] < .8) a[lo] = m[hi]; else if (m[lo] > a[hi] && m[lo] - a[hi] < .8) a[hi] = m[lo]; }
+        if (!a.round && !m.round) for (const [lo, hi, p, q] of [['x0', 'x1', 'y0', 'y1'], ['y0', 'y1', 'x0', 'x1']]) if (Math.min(a[q], m[q]) > Math.max(a[p], m[p])) { if (a[lo] > m[hi] && a[lo] - m[hi] < .8) a[lo] = m[hi]; else if (m[lo] > a[hi] && m[lo] - a[hi] < .8) a[hi] = m[lo]; }
         cuts.push(box(a, j.deck, j.crown + 3)); block.push(a);
       }
     }
     const ring = [T(tag(box(t, i.deck - .5, zt), id, 'wall').subtract(tag(box(grow(t, -W), i.deck, zt + 1), id, 'wall')))];
-    for (let a = 0; a < i.p.nx; a++) for (let b = 0; b < i.p.ny; b++) {
+    if (t.round) {                                                 // blocks shaped like slices of the ring
+      const c = circle(t), n = Math.max(6, Math.round(2 * Math.PI * (c.R - W / 2) / P)), da = 2 * Math.PI / t.round, half = W / 2 / (c.R - W / 2);
+      for (let k = 0; k < n; k++) {
+        const m = Math.PI / 4 + 2 * Math.PI * k / n, at = [m - half]; for (let q = Math.ceil((m - half) / da + .01); q * da < m + half - .001; q++) at.push(q * da); at.push(m + half);
+        const chord = q => { const s = ((q % da) + da) % da - da / 2; return Math.cos(da / 2) / Math.cos(s); }, ring2 = R => at.map(q => [c.x + R * chord(q) * Math.cos(q), c.y + R * chord(q) * Math.sin(q)]), poly = [...ring2(c.R), ...ring2(c.R - W).reverse()];
+        const xs = poly.map(v => v[0]), ys = poly.map(v => v[1]), r = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+        if (!block.some(q => hits(r, q))) ring.push(tag(T(T(T(new CrossSection([ccw(poly)])).extrude(MH + .5)).translate([0, 0, zt - .5])), id, 'wall'));
+      }
+    } else for (let a = 0; a < i.p.nx; a++) for (let b = 0; b < i.p.ny; b++) {
       if (a && b && a < i.p.nx - 1 && b < i.p.ny - 1) continue;
       const r = { x0: t.x0 + a * P, y0: t.y0 + b * P }; r.x1 = r.x0 + W; r.y1 = r.y0 + W;
       if (!block.some(q => hits(r, q))) ring.push(tag(box(r, zt - .5, zt + MH), id, 'wall'));
@@ -95,13 +118,14 @@ export function makeBuilder(M3) {
     const room = (inset, lo, hi, posts) => {
       const r = grow(b, -inset), w = r.x1 - r.x0, d = r.y1 - r.y0; if (w < 3 || d < 3 || hi - lo < 3) return null;
       let m = box(r, lo, hi);
-      if (posts && w > 2 * PT + 2 && d > 2 * PT + 2) {
+      if (posts && !b.round && i.p.posts !== false && w > 2 * PT + 2 && d > 2 * PT + 2) {
         const c = []; for (const x of [r.x0 - 1, r.x1 - PT]) for (const y of [r.y0 - 1, r.y1 - PT]) c.push(box({ x0: x, x1: x + PT + 1, y0: y, y1: y + PT + 1 }, -9, hi + 1));
         m = less(m, c);
       }
       air.push(m); return r;
     };
-    const climb = (r, side, to, deep) => {                          // hatch through the floor at 'to' + a ladder up that wall
+    const climb = (r, side, to, deep) => {
+      if (r.round) return;                                          // hatch through the floor at 'to' + a ladder up that wall
       const f = sideOf(r, side), depth = sideOf(r, side === 'N' || side === 'S' ? 'E' : 'N').len;
       const w = Math.min(6, f.len - 2 * PT); if (w < 3 || depth < 5) return;
       air.push(box(sideRect(f, -w / 2, w / 2, -Math.min(deep, depth - 1), 0), to - F - 1, to + .5));
@@ -134,19 +158,19 @@ export function makeBuilder(M3) {
     for (const j of L.infos) if (j !== a.h && j !== a.h.host && hits(r, j.body) && j.z1 > z0 + 1 && j.base < z1 - 1) reach = Math.max(reach, len(j.body) + WT + .5);
     const lo = z0 < .01 ? -1 : z0, R = o.w / 2, sp = Math.max(z0 + .5, z1 - R), poly = [[u0, lo], [u1, lo]];
     if (o.arch) for (let k = 0; k <= 24; k++) { const q = Math.PI * k / 24; poly.push([o.u + R * Math.cos(q), sp + (z1 - sp) * Math.sin(q)]); } else poly.push([u1, z1], [u0, z1]);
-    return tag(punch(f, poly, -WT - .5, reach), a.h.p.id, 'inner');
+    return tag(punch(f, poly, -WT - .5 - sag(f, Math.abs(o.u) + o.w / 2), reach), a.h.p.id, 'inner');
   }
 
   function ladder(o, L) {                                           // treads on a solid back, so it prints
     const a = ladderAt(L, o); if (!a) return null;
-    const { h, f, foot, run, top } = a, id = h.p.id, u0 = o.u - LW / 2, u1 = o.u + LW / 2, th = 1.3;
-    const pa = [run - .6, foot - (foot ? .3 : 0)], pb = [-.6, top], l = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    const { h, f, foot, run, top } = a, id = h.p.id, u0 = o.u - LW / 2, u1 = o.u + LW / 2, th = 1.3, sg = sag(f, Math.abs(o.u) + LW / 2);
+    const pa = [run - .6, foot - (foot ? .3 : 0)], pb = [-.6 - sg, top], l = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
     const un = (pb[0] - pa[0]) / l, uz = (pb[1] - pa[1]) / l, nn = -uz * th, nz = un * th;      // backing sits on the wall side
     const wood = [sweep(f, [pa, [pa[0] + nn, pa[1] + nz], [pb[0] + nn, pb[1] + nz], pb], u0, u1)], n = Math.max(2, Math.round((top - foot) / 3.15));
     for (let k = 0; k < n; k++) { const s = l * (k + .5) / n, cn = pa[0] + un * s, cz = pa[1] + uz * s; wood.push(box(sideRect(f, u0, u1, cn - .7, cn + 1.2), cz - .55, cz + .55)); }
     return {
       wood: wood.map(m => tag(m, id, 'wood')),
-      cut: tag(box(sideRect(f, u0, u1, -W - 1, 1), top, top + 3.6), id, 'inner'),
+      cut: tag(box(sideRect(f, u0, u1, -W - 1 - sg, 1), top, top + 3.6), id, 'inner'),
       clear: box(sideRect(f, u0 - .3, u1 + .3, -.5, run + 2.2), foot + .01, top + 3.6),
     };
   }
