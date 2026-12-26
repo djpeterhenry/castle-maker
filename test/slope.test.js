@@ -17,3 +17,8 @@ test('the whole slope is carved, with no hairline ridges of the old surface left
     for (let t = 0; t < tri.length; t += 3) if (tags[face[t / 3]].mat === 'slope') { const v = [0, 1, 2].map(k => pos.subarray(tri[t + k] * 3, tri[t + k] * 3 + 3)), l = Math.max(...[0, 1, 2].map(k => Math.hypot(...[0, 1, 2].map(m => v[k][m] - v[(k + 1) % 3][m])))), slant = [0, 1, 2].some(k => { const e = [0, 1, 2].map(m => v[k][m] - v[(k + 1) % 3][m]); return Math.abs(e[2]) > .3; }); if (l > .5 && slant) n++; } return n; };
   const got = [left(original()), ...[1, 2, 3, 4].map(seed => left(generate({ seed, type: 'compact', size: 4 }, {})))]; console.log('ridges', got.join(' ')); assert.ok(got.every(n => !n));
 });
+
+test('the setting is offered exactly when it would change the castle', async () => {
+  const { FAMOUS } = await import('../src/famous.js'), { sticksOut } = await import('../src/layout.js');
+  for (const make of [original, ...FAMOUS.map(c => c.make)]) { const v = [false, true].map(s => { const d = make(); d.style.slope = s; return build(d).volume; }), d = make(); assert.equal(sticksOut(layout(d)), v[1] - v[0] > 1, d.name); }
+});

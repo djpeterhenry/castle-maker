@@ -1,6 +1,7 @@
 // Famous castles, simplified to the square blocks this tool builds with. Proportions come from published plans and photos.
 import { P, W, SIDES, layout, topLen } from './layout.js';
 
+/** slope: whether battlements and wide eaves are sloped underneath. It prints with less support; leave it off where thin eaves make the look */
 const start = (name, slope) => ({ v: 1, name, style: { finish: 'smooth', slope, scale: 100, seed: 7 }, parts: [], features: [] });
 const r2 = v => Math.round(v * 100) / 100;
 const add = (d, p) => { d.parts.push(p); return p; };
@@ -69,7 +70,7 @@ export function bodiam() {
 
 /** Japan's White Heron castle: a five-roofed main keep joined by roofed corridors to three small keeps, around a little court */
 export function himeji() {
-  const d = start('Himeji Castle', true), G = 6;
+  const d = start('Himeji Castle', false), G = 6;
   /** roofs on roofs: tiers are [width, depth, top of the walls]; the last one gets a ridge */
   const keep = (id, name, cx, cy, tiers, eaves, ridge = 'x') => tiers.map(([w, dd, z], k) => { const last = k === tiers.length - 1; return house(d, id + (k + 1), `${name}, floor ${k + 1}`, r2(cx - w / 2), r2(cy - dd / 2), w, dd, z + (last ? (ridge === 'x' ? dd : w) : Math.min(w, dd)) / 2, last ? ridge : 'peak', { base: k ? id + k : 0, eaves }); });
   /** a triangular gable sitting on a roof, showing on both sides */

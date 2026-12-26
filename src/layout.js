@@ -51,6 +51,8 @@ export const inside = (a, b, e = .01) => (!b.round || inCircle(a, circle(b), e))
 
 const inCircle = (a, c, e) => { if (a.round) { const p = circle(a); return Math.hypot(p.x - c.x, p.y - c.y) + p.R <= c.R + e; } return [a.x0, a.x1].every(x => [a.y0, a.y1].every(y => Math.hypot(x - c.x, y - c.y) <= c.R + e)); };
 
+/** does anything stick out far enough to be sloped underneath: battlements, or eaves wider than the usual ones */
+export const sticksOut = L => L.infos.some(i => i.p.kind === 'tower' ? i.p.overhang > 0 : i.p.kind === 'house' && i.ro > RO);
 /** Work out every part's footprint and levels. Returns {parts: Map id -> info, warnings: [{id,text}]} */
 export function layout(doc) {
   const parts = new Map(), warnings = [], byId = new Map(doc.parts.map(p => [p.id, p]));

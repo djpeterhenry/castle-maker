@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import BuildWorker from './worker.js?worker&inline';
 import settings from './p2s/project_settings.json?raw';
 import model from './p2s/3dmodel.model.txt?raw';
-import { W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt } from './layout.js';
+import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt } from './layout.js';
 import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addAt, addLadder, freeSpans, GATE, DOOR, DECKDOOR, WINDOW, SLIT } from './generate.js';
 import { original } from './original.js';
 import { FAMOUS } from './famous.js';
@@ -17,7 +17,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const PLATE = 256, BRIM = 5, G_PER_CM3 = 1.11, HOURS_PER_G = { stone: .12, smooth: .097 };   // from castles sliced for the P2S at 0.12 mm; good to about 20%
 
 // ---------- state ----------
-let doc, gen = { seed: 1, type: 'compact', size: 3, height: 3, variety: 2, auto: true, towers: 2, houses: 2, symmetric: false, round: 'square' }, sel = null, also = [], side = { x: -1, y: -1 }, spot = null, guides = [], undo = [], redo = [], saved = '', last = null;
+let doc, gen = { seed: 1, type: 'compact', size: 3, height: 3, variety: 2, auto: true, towers: 2, houses: 2, symmetric: false, round: 'square', slope: false }, sel = null, also = [], side = { x: -1, y: -1 }, spot = null, guides = [], undo = [], redo = [], saved = '', last = null;
 const chosen = () => [sel, ...also].map(find).filter(Boolean);
 const find = id => doc.parts.find(p => p.id === id) || doc.features.find(f => f.id === id), isPart = o => !!o && doc.parts.includes(o);
 try { const s = JSON.parse(localStorage.getItem('castle')); if (s?.doc?.parts) { doc = s.doc; gen = { ...gen, ...s.gen }; if (gen.towers === null) gen.towers = 2; } } catch { /* start fresh */ }
@@ -342,7 +342,7 @@ const btn = (t, f, o = {}) => { const b = el('button', { textContent: t, ...o })
 const seg = (v, opts, set) => { const d = el('div', { className: 'seg group' }); for (const [k, t] of opts) d.append(btn(t, () => set(k), { className: k === v ? 'on' : '' })); return d; };
 
 let made = '';                                                      // tells a freshly generated castle from an edited one
-function runGen() { const g = generate({ ...gen, ...(gen.auto ? { towers: null, houses: null } : {}) }, { finish: doc.style.finish, slope: doc.style.slope, scale: doc.style.scale }); made = g.parts.length + ':' + g.name; load(g); }
+function runGen() { const g = generate({ ...gen, ...(gen.auto ? { towers: null, houses: null } : {}) }, { finish: doc.style.finish, slope: gen.slope, scale: doc.style.scale }); made = g.parts.length + ':' + g.name; load(g); }
 function leftPanel() {
   const live = (k, label, min, max, tip) => { const s = slider(label, gen[k], min, max, 1, () => {}); s.title = tip; for (const i of s.querySelectorAll('input')) i.onchange = () => { if (i.value === '' || !isFinite(i.value)) return; gen[k] = clamp(Math.round(+i.value), min, max); runGen(); }; return s; };
   const few = FEWEST[gen.type], n = counts(doc), many = (v, w) => `${v} ${w}${v === 1 ? '' : 's'}`, short = [['towers', Math.max(few, gen.towers)], ['houses', gen.houses]].filter(([k, v]) => n[k] < v).map(([k, v]) => `${n[k]} of ${v} ${k}`), fresh = made && made === doc.parts.length + ':' + doc.name;
@@ -355,10 +355,11 @@ function leftPanel() {
     el('p', { className: 'dim', textContent: gen.variety === 0 ? 'Variety 0: plain and regular.' : gen.variety < 6 ? 'Variety adds pointed roofs, side blocks, sheds, gatehouse styles and mixed tower heights.' : 'High variety also makes walls of different heights and mixes tower styles along them.' }),
     row('Towers and houses', seg(gen.auto, [[true, 'Auto'], [false, 'Choose']], k => { if (gen.auto && !k) { gen.towers = Math.max(few, n.towers); gen.houses = n.houses; } gen.auto = k; runGen(); })),
     row('Tower shape', seg(gen.round, [['square', 'Square'], ['mixed', 'Mixed'], ['round', 'Round']], k => { gen.round = k; runGen(); })),
+    row('Under overhangs', seg(gen.slope, UNDER, k => { gen.slope = k; runGen(); })),
     ...(gen.auto ? [] : [live('towers', 'Towers', few, 20, 'All towers and turrets, including corner, wall and keep towers'), live('houses', 'Houses', 0, 16, 'All houses with an upper room; sheds and gatehouses are extra')]),
     el('p', { className: 'dim', textContent: FAMOUS.some(c => c.name === doc.name) ? 'Used for the next generated castle.' : tally + (!gen.auto && few ? ' Towers include the four corner ones.' : '') }), genSym, row('Seed', seed, 'seed'),
     btn('New castle', () => { gen.seed = 1 + Math.floor(Math.random() * 99999); runGen(); }, { className: 'main wide' }),
-    btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 10), height: r(1, 8), variety: r(1, 10), auto: true, towers: gen.towers, houses: gen.houses, symmetric: Math.random() < .3, round: ['square', 'mixed', 'mixed', 'round'][r(0, 3)] }; runGen(); }, { className: 'wide' }),
+    btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 10), height: r(1, 8), variety: r(1, 10), auto: true, towers: gen.towers, houses: gen.houses, symmetric: Math.random() < .3, round: ['square', 'mixed', 'mixed', 'round'][r(0, 3)], slope: gen.slope }; runGen(); }, { className: 'wide' }),
     btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
     el('h2', { textContent: 'Famous castles' }), el('div', { className: 'grid' }, ...FAMOUS.map(c => btn(c.name.replace(' Castle', ''), () => { const d = c.make(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { title: c.about, className: doc.name === c.name ? 'on' : '' }))),
     el('p', { className: 'dim', textContent: FAMOUS.find(c => c.name === doc.name)?.about || 'Simplified versions. Change them like any other castle.' }),
@@ -412,12 +413,20 @@ function symPanel() {
     const was = doc.sym || {}; doc.sym = {}; side = { x: -1, y: -1 }; for (const a of k) doc.sym[a] = was[a] ?? centerLine(doc, a); if (!k) delete doc.sym;
   }), el('p', { className: 'dim', textContent: v ? 'Edits are copied to the other side of the dashed line.' : 'Turning this on copies the selected part\u2019s side over the other. With nothing selected, west and south are copied.' })];
 }
+const UNDER = [[false, 'Flat'], [true, 'Sloped']];
+/** how this castle looks, saved with it. New castles have their own choice under Generate, so opening one castle never changes the next */
+function stylePanel() {
+  const any = sticksOut(layout(doc)), on = !!doc.style.slope, pick = seg(any ? on : null, UNDER, k => { doc.style.slope = k; commit(); }); if (!any) for (const b of pick.children) b.disabled = true;
+  return [el('h2', { textContent: 'Style' }), row('Under overhangs', pick),
+    el('p', { className: 'dim', textContent: !any ? 'Nothing on this castle sticks out far enough to slope.' : on ? 'Sloped overhangs need less support when printing.' : 'Flat overhangs need more support when printing. Sloped ones need less.' }),
+    ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : [])];
+}
 function rightPanel() {
   const o = find(sel), list = el('div', { className: 'list' }); let n = 0;
   for (const p of doc.parts) { list.append(btn(p.name || p.kind, e => select(p.id, e.shiftKey), { className: p.id === sel ? 'on' : also.includes(p.id) ? 'too' : '' })); for (const f of doc.features) if (f.host === p.id) { n++; list.append(btn(`${f.name || f.kind}, ${f.side}`, e => select(f.id, e.shiftKey), { className: 'kid' + (f.id === sel ? ' on' : also.includes(f.id) ? ' too' : '') })); } } void n;
-  $('right').replaceChildren(...(also.length ? [el('h2', { textContent: `${also.length + 1} selected` }), ...groupPanel(), ...wallPanel()] : o ? isPart(o) ? [...wallPanel(), el('h2', { textContent: 'Selected' }), ...inspector(o)] : [el('h2', { textContent: 'Selected' }), ...inspector(o), ...wallPanel()] : []), ...symPanel(), el('h2', { textContent: 'Print' }),
-    slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }), check('Sloped overhangs', doc.style.slope, v => { doc.style.slope = v; }), el('p', { className: 'dim', textContent: 'Sloped overhangs need less support under the battlements.' }), el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` }),
-    ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : []), el('h2', { textContent: 'Parts' }), list);
+  $('right').replaceChildren(...(also.length ? [el('h2', { textContent: `${also.length + 1} selected` }), ...groupPanel(), ...wallPanel()] : o ? isPart(o) ? [...wallPanel(), el('h2', { textContent: 'Selected' }), ...inspector(o)] : [el('h2', { textContent: 'Selected' }), ...inspector(o), ...wallPanel()] : []), ...symPanel(), ...stylePanel(), el('h2', { textContent: 'Print' }),
+    slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }), el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` }),
+    el('h2', { textContent: 'Parts' }), list);
 }
 function panels() { if (dragging) { return; } leftPanel(); rightPanel(); }
 
