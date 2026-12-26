@@ -144,7 +144,7 @@ export function bunratty() {
 /** Ludwig II's fairy-tale palace: a tall hall, the great round stair tower, a square tower, and a gatehouse at the end of a long courtyard */
 export function neuschwanstein() {
   const d = start('Neuschwanstein', true);
-  yard(d, 'court', 'Courtyard', 70, 0, 118, 36, 5);
+  yard(d, 'court', 'Courtyard', 78, 0, 110, 30, 5);                 // every edge ends under a wall
   // the Palas, with a turret on each corner and stair towers against both long sides
   steep(d, 'palas', 'Palas', 0, 0, 80, 32, 62, 'x', 1.6, { eaves: 2 });
   for (const [id, x, y] of [['p1', 0, 0], ['p2', 0, 32], ['p3', 80, 0], ['p4', 80, 32]]) hang(d, id, x, y, 50, 76, 9, 2.2);
@@ -161,9 +161,9 @@ export function neuschwanstein() {
   const sq = add(d, { id: 'square', kind: 'tower', name: 'Square tower', x: 146, y: 24, base: 0, nx: 4, ny: 4, overhang: 2.6, deck: 74, hatch: null });
   cone(d, 'sqtop', 'Tower top', sq.x + 8, sq.y + 8, 11, 92, 2, { base: 'square' }); for (const s of SIDES) { open(d, 'square', s, 0, 58, 3.4, 7); open(d, 'square', s, 0, 40, 2.6, 7); }
   steep(d, 'link2', 'Gallery', 158, 27, 30, 10, 24, 'x', 1.4); row(d, 'link2', 'S', [-6, 0, 6], 12, 3, 6); row(d, 'link2', 'N', [-9, 0, 9], 12, 3, 6); row(d, 'link', 'S', [27, 33], 12, 3, 7);
-  // south side: the Bower, and a low wall on to the gate
-  steep(d, 'bower', 'Bower', 84, -14, 40, 15, 40, 'x', 1.6); steep(d, 'bower2', 'Bower gable', 94, -18, 14, 21, 42, 'y', 1.6); hang(d, 'bt', 124, -14, 26, 44, 8, 2.2);
-  row(d, 'bower', 'S', [9, 16], 14, 3.4, 7); row(d, 'bower', 'S', [9, 16], 27, 3.4, 7); row(d, 'bower2', 'S', [-3.4, 3.4], 14, 3, 7); row(d, 'bower2', 'S', [-3.4, 3.4], 27, 3, 7); row(d, 'bower', 'N', [9, 16], 14, 3.4, 7); row(d, 'bower', 'N', [9, 16], 27, 3.4, 7);
+  // south side: the Bower, its west end against the corner of the Palas, and a low wall on to the gate
+  steep(d, 'bower', 'Bower', 77, -14, 47, 15, 40, 'x', 1.6); steep(d, 'bower2', 'Bower gable', 94, -18, 14, 21, 42, 'y', 1.6); hang(d, 'bt', 124, -14, 26, 44, 8, 2.2);
+  row(d, 'bower', 'S', [-13.5, 12.5, 19.5], 14, 3.4, 7); row(d, 'bower', 'S', [-13.5, 12.5, 19.5], 27, 3.4, 7); row(d, 'bower2', 'S', [-3.4, 3.4], 14, 3, 7); row(d, 'bower2', 'S', [-3.4, 3.4], 27, 3, 7); row(d, 'bower', 'N', [-13.5, 12.5, 19.5], 14, 3.4, 7); row(d, 'bower', 'N', [-13.5, 12.5, 19.5], 27, 3.4, 7);
   add(d, { id: 'swall', kind: 'tower', name: 'South wall', x: 118, y: -14, base: 0, nx: 12, ny: 3, overhang: 0, deck: 13, hatch: null });
   // the gatehouse
   steep(d, 'gate', 'Gatehouse', 182, -10, 16, 48, 34, 'y', 1.3); steep(d, 'gate2', 'Gate gable', 178, 3, 24, 22, 40, 'x', 1.4);
