@@ -7,6 +7,9 @@
 import { W, PH, MH, FL, LW, circle, sideOf, openingAt, ladderAt } from './layout.js';
 const D = .5, GT = .72, GB = .34;             // joint depth, width at the face, width at the bottom
 const JIT = .13, LEN = 4.3, ROW = 2.87;       // corner wobble, typical stone length, row height
+// The underside of a stone hangs over the joint below it. Slicers prop up anything flatter than about 20 degrees, so it has to rise
+// steeply to the face: joints sit DROP lower at the bottom than at the face, and lower corners hardly wobble downward.
+const DROP = .17, IN = D + .03, low = j => j < 0 ? j * .3 : j;   // IN: how deep the stones reach, just past the joints
 const LAP = .35;                              // how far each course under an overhang steps in; the step itself is upright
 
 export function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -112,9 +115,10 @@ function carveFlat(M3, T, tag, pl) {
       const x = []; for (const p of polys) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[1] > z) !== (b[1] > z)) x.push(a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1])); }
       x.sort((a, b) => a - b); const s = []; for (let i = 0; i + 1 < x.length; i += 2) if (x[i + 1] - x[i] > .3) s.push([x[i], x[i + 1]]); return s;
     };
-    const stone = poly => {
+    const stone = (poly, end = false) => {                          // end: nothing above it on this wall, so its top edge stays flush with whatever leans out there
       const b = inset(poly, GB / 2), t = inset(poly, GT / 2); if (!b || !t) return null; const w0 = rnd(.02, .2);
-      return T(Manifold.hull([...b.map(q => [q[0], q[1], -D - .2]), ...t.map(q => [q[0] + rnd(-JIT, JIT), q[1] + rnd(-JIT, JIT), -Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07)))])]));
+      const mid = t.reduce((v, q) => v + q[1], 0) / t.length;
+      return T(Manifold.hull([...b.map(q => [q[0], q[1] - DROP, -IN]), ...t.map(q => [q[0] + rnd(-JIT, JIT), q[1] + (q[1] < mid ? low : v => v)(rnd(-JIT, JIT)), -(w => end && q[1] > mid ? .02 : w)(Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07))))])]));
     };
     /** under an overhang: each course starts a little further in and leans out over the one below. No groove runs along the slope, as its upper lip would hang in the air */
     const corbel = (a, c, z0, z1, first, last) => {
@@ -127,12 +131,13 @@ function carveFlat(M3, T, tag, pl) {
       let z0 = Z[i], z1 = Z[i + 1]; if (z1 <= lo + .01 || z0 >= hi - .01) continue;
       const sp = spans((Math.max(z0, lo) + Math.min(z1, hi)) / 2);
       if (z0 <= lo + .01) z0 = lo - 2; if (z1 >= hi - .01) z1 = hi + 2;      // no joint along the wall's own edges
+      const above = !pl.up && z1 < hi ? spans(z1 + .04) : null, ends = (a, b) => above && !above.some(q => q[0] < b && q[1] > a);   // part of a face can stop lower than the rest
       sp.forEach(([a, b], j) => {
         const n = Math.max(1, Math.round((b - a) / LEN)), f = Array.from({ length: n }, () => rnd(.65, 1.35));
         if (n > 1) { const k = (i + pl.ax) % 2; f[0] = k ? 1.3 : .72; f[n - 1] = k ? 1.3 : .72; }     // long and short corner stones take turns
         const tot = f.reduce((x, y) => x + y), u = [a]; for (const v of f) u.push(u.at(-1) + v / tot * (b - a));
         u[0] -= j ? Math.min(3, (a - sp[j - 1][1]) / 2) : 3; u[n] += j < sp.length - 1 ? Math.min(3, (sp[j + 1][0] - b) / 2) : 3;
-        for (let k = 0; k < n; k++) { const m = pl.up ? corbel(u[k], u[k + 1], Z[i], Z[i + 1], !i, i + 2 === Z.length) : stone(rect(u[k], u[k + 1], z0, z1)); if (m) S.push(m); }
+        for (let k = 0; k < n; k++) { const m = pl.up ? corbel(u[k], u[k + 1], Z[i], Z[i + 1], !i, i + 2 === Z.length) : stone(rect(u[k], u[k + 1], z0, ends(u[k], u[k + 1]) ? z1 + .6 : z1), z1 > hi || ends(u[k], u[k + 1])); if (m) S.push(m); }
       });
     }
     if (!S.length) return null;
@@ -140,7 +145,7 @@ function carveFlat(M3, T, tag, pl) {
     let set = T(Manifold.union(S));
     if (sp.length) {
       const hole = T(T(T(CrossSection.union(sp.map(p => T(new CrossSection([p]))))).offset(GB / 2, 'Miter')).extrude(9));
-      set = T(T(set.subtract(T(hole.translate([0, 0, -5])))).add(T(Manifold.union(sp.map(stone).filter(Boolean)))));
+      set = T(T(set.subtract(T(hole.translate([0, 0, -5])))).add(T(Manifold.union(sp.map(p => stone(p)).filter(Boolean)))));
     }
     const cut = T(tag(T(T(reg.extrude(D + .2)).translate([0, 0, -D])), 'joint').subtract(tag(set, 'stone'))), m = new Array(16).fill(0);
     m[1 - pl.ax] = 1; m[15] = 1;
@@ -251,8 +256,8 @@ function carveRound(M3, T, tag, job) {
       for (let i = 0; i + 1 < Z.length; i++) {
         let z0 = Z[i], z1 = Z[i + 1]; if (z1 <= lo + .01 || z0 >= hi - .01) continue; if (z0 <= lo + .01) z0 = lo - 2; if (z1 >= hi - .01) z1 = hi + 2; const R = gr.R(z0);
         around(z0, LEN, rnd(0, 6), .33, (a, b) => {
-          const whole = crest !== null && z0 > crest - .1, w = whole ? .05 : rnd(.02, .2), j = () => whole ? 0 : rnd(-JIT, JIT), g = whole ? 0 : GB / 2 / R, t = whole ? 0 : GT / 2 / R; if (b - a < 2.5 * t) return;
-          S.push(T(Manifold.hull([...line(a + g, b - g, z0 + GB / 2, -e), ...line(a + g, b - g, z1 - GB / 2, -e), ...line(a + t + j() / R, b - t + j() / R, z0 + GT / 2 + j(), -w), ...line(a + t + j() / R, b - t + j() / R, z1 - GT / 2 + j(), -Math.max(.02, w + rnd(-.07, .07)))])));
+          const whole = crest !== null && z0 > crest - .1, w = whole ? .05 : rnd(.02, .2), j = () => whole ? 0 : rnd(-JIT, JIT), rim = v => z1 > hi ? .02 : v, g = whole ? 0 : GB / 2 / R, t = whole ? 0 : GT / 2 / R; if (b - a < 2.5 * t) return;
+          S.push(T(Manifold.hull([...line(a + g, b - g, z0 + GB / 2 - DROP, -IN), ...line(a + g, b - g, z1 - GB / 2 - DROP, -IN), ...line(a + t + j() / R, b - t + j() / R, z0 + GT / 2 + low(j()), -w), ...line(a + t + j() / R, b - t + j() / R, z1 - GT / 2 + j(), -rim(Math.max(.02, w + rnd(-.07, .07))))])));
         });
       }
     } else if (gr.mat === 'slope') {                               // corbel courses: each leans out over the one below
@@ -278,7 +283,7 @@ function carveRound(M3, T, tag, job) {
       for (const poly of list) {
         const flat = d => { const p = d ? inset(poly, d) : poly; return p && p.map(v => [ang(v[0] - fmid), v[1]]); }, b = flat(GB / 2), t = flat(GT / 2); if (!b || !t) continue; const dense = p => p.flatMap((v, k) => { const n = p[(k + 1) % p.length]; return [0, 1, 2, 3].map(j => [v[0] + (n[0] - v[0]) * j / 4, v[1] + (n[1] - v[1]) * j / 4]); });
         const O = poly.map(v => [ang(v[0] - fmid), v[1]]), hole = T(Manifold.hull([...dense(O).map(v => pt(v[0], v[1], -e - .3)), ...dense(O).map(v => pt(v[0], v[1], .6))])), w = rnd(.02, .14);
-        set = T(T(set.subtract(hole)).add(T(Manifold.hull([...dense(b).map(v => pt(v[0], v[1], -e)), ...dense(t).map(v => pt(v[0], v[1], -w))]))));
+        set = T(T(set.subtract(hole)).add(T(Manifold.hull([...dense(b).map(v => pt(v[0], v[1] - DROP, -IN)), ...dense(t).map(v => pt(v[0], v[1], -w))]))));
       }
     }
     const faces = []; for (const f of gr.facets) {
