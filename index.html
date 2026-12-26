@@ -11,6 +11,7 @@
   <input id="name" aria-label="Castle name" spellcheck="false">
   <div class="group"><button id="undo" title="Undo (Cmd+Z)">Undo</button><button id="redo" title="Redo (Shift+Cmd+Z)">Redo</button></div>
   <div class="group seg" id="finish"><button data-v="smooth">Wood</button><button data-v="stone">Stone</button></div>
+  <div class="group"><button id="m-castle" aria-haspopup="dialog">Castle ▾</button><button id="m-add" aria-haspopup="dialog">Add ▾</button></div>
   <span class="grow"></span>
   <div class="group"><button id="open">Open…</button><button id="save">Save</button></div>
   <div class="group"><button id="xstl">STL</button><button id="x3mf">3MF</button><button id="xp2s" class="main">Export for P2S</button></div>
@@ -19,8 +20,9 @@
 <main>
   <aside id="left"></aside>
   <section id="view"><canvas id="c"></canvas><div id="hint"></div><div id="status" role="status"></div></section>
-  <aside id="right"></aside>
+  <aside id="right"><h2>Parts</h2><div id="parts" class="list"></div><div id="picked"></div></aside>
 </main>
+<div id="menu" role="dialog" hidden></div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

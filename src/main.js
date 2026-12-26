@@ -43,7 +43,7 @@ function resize(o, fn, was) {
 function commit() { settle(); const now = JSON.stringify(doc); if (now !== saved) { if (saved) undo.push(saved); if (undo.length > 200) undo.shift(); redo = []; saved = now; } store(); refresh(); }
 const store = () => { try { localStorage.setItem('castle', JSON.stringify({ doc, gen })); } catch { /* private window */ } };
 function step(from, to) { if (!from.length) return; to.push(saved); saved = from.pop(); doc = JSON.parse(saved); if (!find(sel)) sel = null; also = also.filter(find); store(); refresh(); }
-function load(d) { doc = d; sel = null; spot = null; also = []; side = { x: -1, y: -1 }; commit(); frame(); }
+function load(d) { doc = d; sel = null; spot = null; also = []; side = { x: -1, y: -1 }; commit(); $('parts').scrollTop = 0; frame(); }
 function refresh(panel = true) { rebuild(); drawSel(); if (panel) panels(); $('name').value = doc.name; $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; for (const b of $('finish').children) b.classList.toggle('on', b.dataset.v === doc.style.finish); }
 
 // ---------- building, off the main thread ----------
@@ -362,9 +362,7 @@ function leftPanel() {
     btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 10), height: r(1, 8), variety: r(1, 10), auto: true, towers: gen.towers, houses: gen.houses, symmetric: Math.random() < .3, round: ['square', 'mixed', 'mixed', 'round'][r(0, 3)], slope: gen.slope }; runGen(); }, { className: 'wide' }),
     btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
     el('h2', { textContent: 'Famous castles' }), el('div', { className: 'grid' }, ...FAMOUS.map(c => btn(c.name.replace(' Castle', ''), () => { const d = c.make(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { title: c.about, className: doc.name === c.name ? 'on' : '' }))),
-    el('p', { className: 'dim', textContent: FAMOUS.find(c => c.name === doc.name)?.about || 'Simplified versions. Change them like any other castle.' }),
-    el('h2', { textContent: 'Add' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['roundtower', 'Round tower'], ['turret', 'Hanging turret'], ['block', 'Block'], ['wall', 'Wall'], ['house', 'House'], ['leanto', 'Lean-to'], ['yard', 'Yard floor']].map(([k, t]) => btn(t, () => add(k)))),
-    el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. To add windows, doors, arrow slits or ladders, click a wall.' }));
+    el('p', { className: 'dim', textContent: FAMOUS.find(c => c.name === doc.name)?.about || 'Simplified versions. Change them like any other castle.' }));
 }
 const SIDE_NAMES = [['N', 'North'], ['E', 'East'], ['S', 'South'], ['W', 'West']];
 function inspector(o) {
@@ -379,11 +377,21 @@ function inspector(o) {
   if (o.kind === 'yard') out.push(slider('Width', o.w, 8, 240, .5, set('w')), slider('Depth', o.d, 8, 240, .5, set('d')), slider('Thickness', o.h, .8, 6, .2, set('h')));
   if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), check('Arched', !!o.arch, v => { o.arch = v; })); }
   if (o.kind === 'ladder') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; o.u = 0; }), slider('Position', o.u, -40, 40, .5, v => { const h = find(o.host), n = o.side === 'N' || o.side === 'S' ? h.nx : h.ny, m = (n - 1) / 2 * P - 3; o.u = r1(clamp(v, -m, m)); settle(); refresh(false); }));
-  out.push(el('div', { className: 'grid', style: 'margin-top:10px' }, btn('Duplicate', copy), btn('Delete', remove), ...(isPart(o) && free(o) ? [btn('Mirror E–W', () => mirror('x')), btn('Mirror N–S', () => mirror('y'))] : [])));
-  const like = [...doc.parts, ...doc.features].filter(q => q !== o && q.kind === o.kind && q.name === o.name); if (like.length) out.push(btn(`Select all ${like.length + 1} named ${o.name}`, () => { also = like.map(q => q.id); drawSel(); panels(); }, { className: 'wide' }));
-  const tied = o.link ? doc.parts.filter(q => q.link === o.link && q !== o).length : 0; if (tied) out.push(el('p', { className: 'dim', textContent: `Linked: size and height follow ${tied} other part${tied > 1 ? 's' : ''}.` }), btn('Unlink this one', () => { delete o.link; commit(); }, { className: 'wide' }));
+  const tied = tiedTo(o); if (tied) out.push(el('p', { className: 'dim', textContent: `Linked: size and height follow ${tied} other part${tied > 1 ? 's' : ''}.` }));
+  out.push(el('div', { className: 'row3' }, btn('Duplicate', copy), btn('Delete', remove), ...more()));
   return out;
 }
+const tiedTo = o => o.link ? doc.parts.filter(q => q.link === o.link && q !== o).length : 0;
+/** what the More menu holds for the current selection */
+function moreItems() {
+  const o = find(sel), out = []; if (!o) return out;
+  if (chosen().every(isPart) && chosen().some(free)) out.push(btn('Mirror E–W', () => mirror('x'), { className: 'wide' }), btn('Mirror N–S', () => mirror('y'), { className: 'wide' }));
+  if (also.length) return out;
+  const like = [...doc.parts, ...doc.features].filter(q => q !== o && q.kind === o.kind && q.name === o.name); if (like.length) out.push(btn(`Select all ${like.length + 1} named ${o.name}`, () => { also = like.map(q => q.id); drawSel(); panels(); }, { className: 'wide' }));
+  if (tiedTo(o)) out.push(btn('Unlink this one', () => { delete o.link; commit(); }, { className: 'wide' }));
+  return out;
+}
+const more = () => moreItems().length ? [btn('More ▾', () => toggleMenu('more'), { id: 'm-more' })] : [];
 function mirror(axis) {
   const ids = chosen().filter(o => isPart(o) && free(o)).map(o => o.id), rest = { ...doc, parts: doc.parts.filter(p => !ids.includes(p.id) && !ids.includes(p.host)) }, c = doc.sym?.[axis] ?? centerLine(rest.parts.length ? rest : doc, axis);
   if (ids.some(id => Math.abs(mid(layout(doc).parts.get(id), axis) - c) < 1)) return note('That part is already in the middle, so its mirror image would land on itself.');
@@ -400,12 +408,11 @@ function groupPanel() {
     out.push(trio('Match', [act('Size', () => match(doc, key, others, 'size')), act('Height', () => match(doc, key, others, 'height')), act('Windows', () => match(doc, key, others, 'openings'), 'Copy its doors, windows and arrow slits')]));
     const g = all.filter(o => o.kind === key.kind && free(o)), tied = g.length > 1 && g.every(o => o.link && o.link === key.link);
     if (g.length > 1) out.push(tied ? btn('Unlink', () => { for (const o of g) delete o.link; commit(); }, { className: 'wide' }) : btn('Link sizes and heights', () => { let n = 1; while (doc.parts.some(p => p.link === 'g' + n)) n++; for (const o of g) o.link = 'g' + n; commit(); }, { className: 'wide', title: 'From now on, resizing one resizes them all' }));
-    out.push(el('div', { className: 'grid', style: 'margin-top:8px' }, btn('Mirror E–W', () => mirror('x')), btn('Mirror N–S', () => mirror('y'))));
   } else if (wins) {
     out.push(trio('Match', [act('Size', () => match(doc, key, others, 'size')), act('Height up', () => match(doc, key, others, 'height'))]));
     if (all.length > 2 && all.every(o => o.host === key.host && o.side === key.side)) out.push(trio('Even gaps', [act('Along the wall', () => spread(doc, all))]));
   } else out.push(el('p', { className: 'dim', textContent: 'Pick only parts, or only doors and windows, to line them up or match them.' }));
-  out.push(btn(`Delete all ${all.length}`, remove, { className: 'wide' })); return out;
+  out.push(el('div', { className: 'row3' }, btn(`Delete all ${all.length}`, remove), ...more())); return out;
 }
 function symPanel() {
   const v = ['x', 'y'].filter(a => doc.sym?.[a] !== undefined).join('');
@@ -421,14 +428,54 @@ function stylePanel() {
     el('p', { className: 'dim', textContent: !any ? 'Nothing on this castle sticks out far enough to slope.' : on ? 'Sloped overhangs need less support when printing.' : 'Flat overhangs need more support when printing. Sloped ones need less.' }),
     ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : [])];
 }
-function rightPanel() {
-  const o = find(sel), list = el('div', { className: 'list' }); let n = 0;
-  for (const p of doc.parts) { list.append(btn(p.name || p.kind, e => select(p.id, e.shiftKey), { className: p.id === sel ? 'on' : also.includes(p.id) ? 'too' : '' })); for (const f of doc.features) if (f.host === p.id) { n++; list.append(btn(`${f.name || f.kind}, ${f.side}`, e => select(f.id, e.shiftKey), { className: 'kid' + (f.id === sel ? ' on' : also.includes(f.id) ? ' too' : '') })); } } void n;
-  $('right').replaceChildren(...(also.length ? [el('h2', { textContent: `${also.length + 1} selected` }), ...groupPanel(), ...wallPanel()] : o ? isPart(o) ? [...wallPanel(), el('h2', { textContent: 'Selected' }), ...inspector(o)] : [el('h2', { textContent: 'Selected' }), ...inspector(o), ...wallPanel()] : []), ...symPanel(), ...stylePanel(), el('h2', { textContent: 'Print' }),
-    slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }), el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` }),
-    el('h2', { textContent: 'Parts' }), list);
+function printPanel() {
+  return [el('h2', { textContent: 'Print' }), slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }),
+    el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` })];
 }
-function panels() { if (dragging) { return; } leftPanel(); rightPanel(); }
+function addPanel() {
+  return [el('h2', { textContent: 'Add a piece' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['roundtower', 'Round tower'], ['turret', 'Hanging turret'], ['block', 'Block'], ['wall', 'Wall'], ['house', 'House'], ['leanto', 'Lean-to'], ['yard', 'Yard floor']].map(([k, t]) => btn(t, () => add(k)))),
+    el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. To add windows, doors, arrow slits or ladders, click a wall.' })];
+}
+
+// ---------- menus: one at a time, hanging from the button m-<name> ----------
+const MENUS = { castle: () => [...symPanel(), ...stylePanel(), ...printPanel()], add: addPanel, wall: wallPanel, more: moreItems };
+const ONCE = ['add', 'more'];                                      // these close when something is picked; the others stay open
+let menu = null;
+function toggleMenu(k) { menu = menu === k ? null : k; showMenu(true); }
+function closeMenu(back) { const b = menu && $('m-' + menu); menu = null; showMenu(); if (back) b?.focus(); }
+/** fill the open menu again, keeping the keyboard where it was */
+function showMenu(opened) {
+  const m = $('menu'), kids = menu && $('m-' + menu) ? MENUS[menu]() : [], fields = () => [...m.querySelectorAll('button,input,select')], at = fields().indexOf(document.activeElement), top = m.scrollTop; if (!kids.length) menu = null;
+  m.replaceChildren(...kids); m.hidden = !menu; for (const b of document.querySelectorAll('[id^=m-]')) b.setAttribute('aria-expanded', b.id === 'm-' + menu);
+  if (!menu) return; m.setAttribute('aria-label', $('m-' + menu).textContent.replace(' ▾', '')); placeMenu(); m.scrollTop = opened ? 0 : top; if (opened) fields().find(f => !f.disabled)?.focus({ focusVisible: false }); else if (at >= 0) fields()[at]?.focus();
+}
+function placeMenu() {
+  const b = menu && $('m-' + menu); if (!b) return; const m = $('menu'), r = b.getBoundingClientRect(), wide = b.closest('#right') ? 228 : 256; m.style.width = wide + 'px'; m.style.maxHeight = 'none';
+  const h = m.offsetHeight, below = innerHeight - r.bottom - 12, above = r.top - 12, up = h > below && above > below; m.style.maxHeight = (up ? above : below) + 'px';
+  m.style.left = Math.max(8, Math.min(wide === 228 ? r.right - wide : r.left, innerWidth - wide - 8)) + 'px'; m.style.top = (up ? r.top - 4 - Math.min(h, above) : r.bottom + 4) + 'px';
+}
+$('m-castle').onclick = () => toggleMenu('castle'); $('m-add').onclick = () => toggleMenu('add');
+$('menu').addEventListener('click', e => { if (ONCE.includes(menu) && e.target.closest('button')) closeMenu(); });
+addEventListener('pointerdown', e => { if (menu && !e.target.closest('#menu, [id^=m-]') && !(menu === 'wall' && e.target === canvas)) closeMenu(); }, true);   // picking another wall keeps the wall menu open
+addEventListener('keydown', e => { if (menu && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(true); } }, true);
+addEventListener('resize', placeMenu); $('picked').addEventListener('scroll', placeMenu);
+
+/** every part, with the windows and doors of the selected ones; scrolls to a new selection */
+let shown = null;
+function partsList() {
+  const list = $('parts'), open = new Set(chosen().map(o => isPart(o) ? o.id : o.host)), look = id => id === sel ? ' on' : also.includes(id) ? ' too' : '', top = list.scrollTop;
+  list.replaceChildren(...doc.parts.flatMap(p => { const kids = doc.features.filter(f => f.host === p.id), b = btn(p.name || p.kind, e => select(p.id, e.shiftKey), { className: look(p.id) }); if (kids.length && !open.has(p.id)) b.append(el('span', { className: 'count', textContent: kids.length, title: `${kids.length} on its walls` }));
+    return [b, ...(open.has(p.id) ? kids.map(f => btn(`${f.name || f.kind}, ${f.side}`, e => select(f.id, e.shiftKey), { className: 'kid' + look(f.id) })) : [])]; }));
+  list.scrollTop = top; const on = list.querySelector('.on'); if (sel === shown || !on) { shown = sel; return; } shown = sel;
+  const box = list.getBoundingClientRect(), r = on.getBoundingClientRect(); if (r.top < box.top || r.bottom > box.bottom) list.scrollTop += r.top - box.top - box.height / 3;
+}
+function rightPanel() {
+  const o = find(sel), wall = hosts().length ? [btn('Add to wall ▾', () => toggleMenu('wall'), { id: 'm-wall', className: 'wide' })] : [];
+  partsList();
+  $('picked').replaceChildren(...(!o ? [el('p', { className: 'dim', textContent: doc.parts.length ? 'Click a part to change it.' : 'Use Add to place the first piece.' })] : [el('h2', { textContent: also.length ? `${also.length + 1} selected` : 'Selected' }), ...wall, ...(also.length ? groupPanel() : inspector(o))]));
+  $('m-castle').textContent = doc.sym && Object.keys(doc.sym).length ? 'Castle · symmetric ▾' : 'Castle ▾'; for (const b of $('picked').querySelectorAll('[id^=m-]')) b.setAttribute('aria-haspopup', 'dialog');
+}
+function panels() { if (dragging) return; leftPanel(); rightPanel(); showMenu(); }
 
 // ---------- files ----------
 function give(data, name, type = 'application/octet-stream') { const a = el('a', { href: URL.createObjectURL(new Blob([data], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
