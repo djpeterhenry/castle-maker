@@ -93,7 +93,7 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.Sha
 const plate = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#8d8371', transparent: true, opacity: .35 })); scene.add(plate);
 const castle = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92, flatShading: true })); castle.castShadow = castle.receiveShadow = true; scene.add(castle);
 const edges = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#4a3216', transparent: true, opacity: .45 })); scene.add(edges);
-const marks = new THREE.Group(); scene.add(marks);
+const marks = new THREE.Group(), tints = new THREE.Group(); scene.add(tints, marks);
 let tags = [], faces = null, queued = false;
 const draw = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; const moving = orbit.update(); size(); scaleHandles(); gl.render(scene, cam); if (moving) draw(); }); } };
 orbit.addEventListener('change', draw); addEventListener('resize', draw); new ResizeObserver(draw).observe($('view'));
@@ -124,7 +124,7 @@ function show({ r, error }, final) {
     sun.position.set(mx - R * .9, my - R * 1.5, R * 2.1); sun.target.position.set(mx, my, 0); Object.assign(sun.shadow.camera, { left: -R * 1.3, right: R * 1.3, top: R * 1.3, bottom: -R * 1.3, near: 1, far: R * 6 }); sun.shadow.camera.updateProjectionMatrix();
     const h = PLATE / 2 / (doc.style.scale / 100), l = [[-h, -h], [h, -h], [h, h], [-h, h]]; plate.geometry.setAttribute('position', new THREE.Float32BufferAttribute(l.flatMap((a, i) => [mx + a[0], my + a[1], 0, mx + l[(i + 1) % 4][0], my + l[(i + 1) % 4][1], 0]), 3)); plate.geometry.computeBoundingSphere();
   }
-  last = r; status(r, final); draw();
+  last = r; status(r, final); shade(); draw();
 }
 function status(r, final) {
   const k = doc.style.scale / 100, d = [0, 1, 2].map(i => (r.max[i] - r.min[i]) * k), bad = [];
@@ -145,6 +145,7 @@ function frame() {
 
 // ---------- selection, handles ----------
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z), alsoMat = new THREE.LineBasicMaterial({ color: '#2f7fb8', depthTest: false, transparent: true }), guideMat = new THREE.LineBasicMaterial({ color: '#d81b7a', depthTest: false, transparent: true }), symMat = new THREE.LineDashedMaterial({ color: '#2f7fb8', dashSize: 4, gapSize: 3, depthTest: false, transparent: true, opacity: .7 }), lineMat = new THREE.LineBasicMaterial({ color: '#e0561b', depthTest: false, transparent: true, opacity: .95 }), wallMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#e0561b', depthTest: false, depthWrite: false, transparent: true, opacity: .2 }), handleMat = new THREE.MeshBasicMaterial({ color: '#e0561b', depthTest: false, transparent: true }), ball = new THREE.SphereGeometry(1, 20, 14), tip = new THREE.ConeGeometry(1.1, 2.4, 20).rotateX(Math.PI / 2);
+for (const m of [alsoMat, lineMat]) { m.faint = m.clone(); m.faint.opacity = .16; m.depthTest = true; }
 const boxOf = (r, z0, z1) => new THREE.Box3(v3(r.x0, r.y0, z0), v3(r.x1, r.y1, z1));
 function featureBox(L, o) {
   if (o.kind === 'opening') { const a = openingAt(L, o); return a && boxOf(sideRect(a.f, a.u0, a.u1, -.3, .4), a.z0, a.z1); }
@@ -167,13 +168,29 @@ function ladderGhost(a, o) {
   const at = (u, n, z) => { const q = sideRect(a.f, u, u, n, n); return v3(q.x0, q.y0, z); }, side = (u0, u1, mat, n) => strip(1, k => at(k ? u1 : u0, a.run + n, a.foot), k => at(k ? u1 : u0, n, a.top), mat);
   return [side(o.u - 2.6, o.u + 2.6, ghostMat, .3), side(o.u - 1.8, o.u + 1.8, paneMat, .4)];
 }
+/** surface colors: orange = selected, blue = selected with it, yellow = what a click would pick */
+const film = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), FILM = { sel: film('#e0561b', .42), also: film('#2f7fb8', .38), over: film('#ffe14a', .5) };
+let over = null;                                                   // the piece under the pointer
+/** color the surfaces you can see of the selected pieces and the one under the pointer */
+function shade() {
+  for (const m of [...tints.children]) { tints.remove(m); m.geometry.dispose(); } const at = castle.geometry.attributes.position; if (!at || !faces) return;
+  const role = id => id === sel ? 'sel' : also.includes(id) ? 'also' : id === over ? 'over' : null, kinds = tags.map(t => t.part && role(t.part)), lists = { sel: [], also: [], over: [] };
+  if (kinds.some(Boolean)) for (let i = 0; i < faces.length; i++) { const k = kinds[faces[i]]; if (k) lists[k].push(i); }
+  for (const k in lists) if (lists[k].length) { const p = new Float32Array(lists[k].length * 9); lists[k].forEach((i, n) => p.set(at.array.subarray(i * 9, i * 9 + 9), n * 9)); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); const m = new THREE.Mesh(g, FILM[k]); m.renderOrder = 1; tints.add(m); }
+  const o = role(over) === 'over' && find(over), b = o && !isPart(o) && featureBox(layout(doc), o); if (b) { b.expandByScalar(.15); const m = new THREE.Mesh(new THREE.BoxGeometry(...b.getSize(v3()).toArray()), FILM.over); b.getCenter(m.position); m.renderOrder = 1; tints.add(m); }
+}
+/** a box outline: clear where it can be seen, faint where it is hidden inside something */
+function outline(b, mat) {
+  b = b.clone().expandByScalar(.12); const g = new THREE.BoxGeometry(...b.getSize(v3()).toArray());
+  for (const m of [mat, mat.faint]) { const l = new THREE.LineSegments(new THREE.EdgesGeometry(g), m); b.getCenter(l.position); l.renderOrder = 5; marks.add(l); } g.dispose();
+}
 function drawSel() {
   for (const m of [...marks.children]) { marks.remove(m); if (m.isLineSegments || m.userData.once) m.geometry.dispose(); }
   const o = find(sel), all = layout(doc), xs = all.infos.flatMap(i => [i.top.x0, i.top.x1]), ys = all.infos.flatMap(i => [i.top.y0, i.top.y1]);
   const rule = (axis, v, mat, z = .3) => { if (!xs.length) return; const a = Math.min(...(axis === 'x' ? ys : xs)) - 14, b = Math.max(...(axis === 'x' ? ys : xs)) + 14, g = new THREE.BufferGeometry().setFromPoints(axis === 'x' ? [v3(v, a, z), v3(v, b, z)] : [v3(a, v, z), v3(b, v, z)]), m = new THREE.LineSegments(g, mat); m.computeLineDistances(); m.renderOrder = 4; marks.add(m); };
   for (const a of ['x', 'y']) if (doc.sym?.[a] !== undefined) rule(a, doc.sym[a], symMat);
   if (dragging) for (const g of guides) rule(g.axis, g.v, guideMat);
-  for (const id of also) { const q = find(id), i = q && all.parts.get(id), b = i ? boxOf(i.top, i.base, i.crown) : q && featureBox(all, q); if (!b) continue; const g = new THREE.BoxGeometry(...b.getSize(v3()).toArray()), m = new THREE.LineSegments(new THREE.EdgesGeometry(g), alsoMat); b.getCenter(m.position); m.renderOrder = 5; marks.add(m); }
+  for (const id of also) { const q = find(id), i = q && all.parts.get(id), b = i ? boxOf(i.top, i.base, i.crown) : q && featureBox(all, q); if (b) outline(b, alsoMat); }
   const adding = menu === 'wall', gaps = []; ghosts = 0;
   if (o && !dragging && (adding || spot && chosen().every(isPart))) {   // the wall that was picked, and where a window or whatever the menu points at would go
     const at = aimAt(), put = (m, k) => { m.renderOrder = k; m.userData.once = true; marks.add(m); };
@@ -187,7 +204,7 @@ function drawSel() {
     }
   }
   if (o) {
-    const plain = adding; const L = all, add = b => { const g = new THREE.BoxGeometry(...b.getSize(v3()).toArray()), m = new THREE.LineSegments(new THREE.EdgesGeometry(g), lineMat); g.dispose(); b.getCenter(m.position); m.renderOrder = 5; marks.add(m); };
+    const plain = adding; const L = all, add = b => outline(b, lineMat);
     if (isPart(o)) {
       const i = L.parts.get(o.id); if (i) {
         add(boxOf(i.body, i.base, i.p.kind === 'tower' ? i.zb : i.z1)); if (i.p.kind === 'tower') add(boxOf(i.top, i.zb, i.crown)); else if (i.p.kind === 'house') add(boxOf(i.top, i.eave - 1, i.crown));
@@ -197,7 +214,7 @@ function drawSel() {
       }
     } else { const b = featureBox(L, o); if (b) add(b); }
   }
-  nameWall(); $('hint').textContent = adding && o ? gaps.length && !(ghosts - gaps.length) ? noRoom(what, aimAt().side) : `The green outline shows where it will go.${gaps.length ? ' Red walls have no room.' : ''} Click a wall to choose another place.` : also.length ? 'Drag to move them together. Blue parts line up with or match the orange one. Shift-click adds or removes.' : !o ? 'Click a part to select it, shift-click for more. Drag to turn the view, right-drag to pan, scroll to zoom.' : dragging?.level ? dragging.level : isPart(o) ? 'Click a wall to choose where a window or door goes. Drag to move, or pull the orange handles to resize.' : 'Drag it along the wall, or onto another wall.'; draw();
+  nameWall(); $('hint').textContent = adding && o ? gaps.length && !(ghosts - gaps.length) ? noRoom(what, aimAt().side) : `The green outline shows where it will go.${gaps.length ? ' Red walls have no room.' : ''} Click a wall to choose another place.` : also.length ? 'Drag to move them together. Blue parts line up with or match the orange one. Shift-click adds or removes.' : !o ? 'Click a part to select it, shift-click for more. Drag to turn the view, right-drag to pan, scroll to zoom.' : dragging?.level ? dragging.level : deeper() ? `${label(sel)}. Click again for ${label(deeper())}.` : isPart(o) ? 'Click a wall to choose where a window or door goes. Drag to move, or pull the orange handles to resize.' : 'Drag it along the wall, or onto another wall.'; shade(); draw();
 }
 function scaleHandles() { for (const m of marks.children) if (m.userData.handle) m.scale.setScalar(cam.position.distanceTo(m.position) * .0085); }
 
@@ -209,22 +226,55 @@ function pick(e) {
   for (const o of doc.features) { const b = featureBox(L, o), p = b && ray.intersectBox(b, v3()); if (!p) continue; const d = p.distanceTo(ray.origin); if (!best || d < best.d + .6) best = { id: o.id, d, p }; }
   return best;
 }
+const label = id => { const o = find(id); return !o ? '' : isPart(o) ? o.name || o.kind : `${o.name || o.kind}, ${SIDE_NAMES.find(q => q[0] === o.side)[1].toLowerCase()} side`; };
+/** clicking the same place again goes on to the next piece behind: ids are what is under that place, front to back, and k the one selected */
+let cycle = null;
+const sameView = () => cam.position.distanceTo(cycle.cam) < .05;      // it still settles by a hair after stopping
+const sameSpot = e => cycle && !menu && !e.shiftKey && !also.length && sel === cycle.ids[cycle.k] && Math.hypot(e.clientX - cycle.x, e.clientY - cycle.y) < 5 && sameView();
+const deeper = () => cycle && !menu && !also.length && cycle.ids.length > 1 && sel === cycle.ids[cycle.k] ? cycle.ids[(cycle.k + 1) % cycle.ids.length] : null;
+/** how far along a ray it enters a part's walls, or null */
+function entry(ray, i) {
+  const o = ray.origin, g = ray.direction, b = i.body; let a = 0, z = Infinity; const cut = (p, q) => { a = Math.max(a, Math.min(p, q)); z = Math.min(z, Math.max(p, q)); }, slab = (p, v, lo, hi) => { if (Math.abs(v) > 1e-9) cut((lo - p) / v, (hi - p) / v); else if (p < lo || p > hi) z = -1; };
+  slab(o.z, g.z, i.base, i.p.kind === 'tower' ? i.crown : i.z1);
+  if (b.round) { const R = (b.x1 - b.x0) / 2, x = o.x - (b.x0 + b.x1) / 2, y = o.y - (b.y0 + b.y1) / 2, A = g.x ** 2 + g.y ** 2, B = x * g.x + y * g.y, D = B * B - A * (x * x + y * y - R * R); if (A < 1e-9 || D < 0) return null; cut((-B - Math.sqrt(D)) / A, (-B + Math.sqrt(D)) / A); } else { slab(o.x, g.x, b.x0, b.x1); slab(o.y, g.y, b.y0, b.y1); }
+  return z - a > .5 ? a : null;
+}
+/** the piece that was hit, then the ones it is built into that lie behind it at this place */
+function under(ray, id) {
+  const o = find(id); if (!o) return []; const L = layout(doc), h = isPart(o) ? id : o.host, i = L.parts.get(h); if (!i) return [id];
+  const rest = L.infos.filter(j => j !== i && j.p.kind !== 'yard' && hits(i.body, j.body) && j.base < i.crown && i.base < j.crown).map(j => [entry(ray, j), j.p.id]).filter(q => q[0] !== null).sort((a, b) => a[0] - b[0]).map(q => q[1]); return [...new Set([id, h, ...rest])];
+}
+const spotOn = (ray, id) => { const o = find(id), w = o && wallAt(ray, p => p.id === (isPart(o) ? o.id : o.host)); return w && { side: w.side, u: r1(w.u), z: r1(w.z - w.i.base) }; };
+function click(e, id) {
+  if (sameSpot(e)) cycle.k = (cycle.k + 1) % cycle.ids.length; else cycle = e.shiftKey || !id ? null : { x: e.clientX, y: e.clientY, k: 0, cam: cam.position.clone(), ids: under(aim(e), id) };
+  const next = cycle ? cycle.ids[cycle.k] : id; select(next, e.shiftKey, spotOn(aim(e), next));
+}
+orbit.addEventListener('change', () => { if (cycle && !sameView()) { cycle = null; drawSel(); } });
+/** name and color what a click would pick */
+let hoverAt = null;
+function hover(e) { const was = hoverAt; hoverAt = e; if (!was && e) requestAnimationFrame(() => { const q = hoverAt; hoverAt = null; if (q) point(q); }); if (!e) point(null); }
+function point(e) {
+  const t = $('tag'), knob = e && (aim(e), caster.intersectObjects(marks.children.filter(m => m.userData.handle), false)[0]), id = !e || knob || dragging ? null : pick(e)?.id ?? null, next = id && sameSpot(e) ? deeper() : null; t.hidden = !id; canvas.style.cursor = knob ? 'grab' : id ? 'pointer' : '';
+  if (id) { t.textContent = next ? `Click again: ${label(next)}` : label(id); const b = canvas.getBoundingClientRect(), x = e.clientX - b.left + 14, y = e.clientY - b.top + 18; t.style.left = Math.min(x, b.width - t.offsetWidth - 8) + 'px'; t.style.top = Math.min(y, b.height - t.offsetHeight - 8) + 'px'; }
+  if ((next || id) !== over) { over = next || id; shade(); draw(); }
+}
+canvas.addEventListener('pointerleave', () => hover(null));
 function down(e) {
   if (e.button !== 0) return; canvas.focus?.(); document.activeElement?.blur?.(); press = { x: e.clientX, y: e.clientY };
-  aim(e); const knob = caster.intersectObjects(marks.children.filter(m => m.userData.handle), false)[0], o = find(sel);
+  hover(null); aim(e); const knob = caster.intersectObjects(marks.children.filter(m => m.userData.handle), false)[0], o = find(sel), h = pick(e), again = sameSpot(e); press.id = h?.id ?? null; press.again = again;
   if (knob && o) begin(e, { mode: 'handle', which: knob.object.userData.handle, at: knob.object.position.clone() });
-  else { const h = pick(e), q = h && find(h.id), w = q && wallAt(caster.ray, p => p.id === (isPart(q) ? q.id : q.host)); press.id = h?.id ?? null; press.spot = w && { side: w.side, u: r1(w.u), z: r1(w.z - w.i.base) }; if (h && (h.id === sel || also.includes(h.id)) && o && !e.shiftKey) begin(e, { mode: isPart(o) ? 'move' : 'slide', at: h.p }); }
+  else if (h && (again || h.id === sel || also.includes(h.id)) && o && !e.shiftKey) begin(e, { mode: isPart(o) ? 'move' : 'slide', at: h.p });      // what a second click reached can be dragged from the same place
 }
 function begin(e, d) { orbit.enabled = false; canvas.setPointerCapture(e.pointerId); dragging = { ...d, start: clone(find(sel)), doc: clone(doc), moved: false, info: layout(doc).parts.get(sel), rest: also.map(find).filter(q => q && q.x !== undefined).map(clone), centered: isPart(find(sel)) && free(find(sel)) ? ['x', 'y'].filter(a => doc.sym?.[a] !== undefined && !halfOf(doc, find(sel), a, doc.sym[a])) : [] }; guides = []; }
 canvas.addEventListener('pointermove', e => {
-  if (!dragging) return; if (!dragging.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4) return; dragging.moved = true;
+  if (!dragging) { if (!e.buttons && e.pointerType !== 'touch') hover(e); return; } if (!dragging.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4) return; dragging.moved = true;
   const o = find(sel), ray = aim(e); guides = []; if (dragging.mode === 'move') movePart(o, ray, e.altKey); else if (dragging.mode === 'slide') slide(o, ray); else resize(o, () => pull(o, ray), dragging.centered);
   settle(); refresh();
 });
 function up(e) {
   const d = dragging; dragging = null; orbit.enabled = true;
   guides = []; if (d?.moved) { if (d.mode === 'slide') spot = null; commit(); return; }
-  if (press && e.type === 'pointerup' && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4 && d?.mode !== 'handle') select(press.id, e.shiftKey, press.spot); press = null;
+  if (press && e.type === 'pointerup' && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4 && (d?.mode !== 'handle' || press.again)) click(e, press.id); press = null;
 }
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 /** the last one picked is the orange one that the others line up with */

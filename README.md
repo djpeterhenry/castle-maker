@@ -16,6 +16,7 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 - **Tower shape**: Square, Mixed or Round for generated castles. Any tower can also be switched in its own panel, and any house can have a steeper roof or a cone.
 - **Hanging turret**: grows out of a wall or corner on a pointed foot, so it prints without support.
 - **Variety**: how often unusual features turn up. 0 is plain and regular; above 5, walls differ in height and tower styles mix.
+- **Selecting**: the piece under the pointer lights up with its name. Where pieces overlap, click the same place again for the next one behind.
 - **Add** (top bar): new towers, walls, houses and other pieces. **Castle**: symmetry, style and print scale.
 - **Windows, doors, arrow slits, ladders**: click the wall where you want one, then use Add to wall. A green outline shows where it will land; red means there is no room. Shift-click several parts to add to all of them.
 - **Famous castles** get improved now and then. If the one you have open is an older version, the app offers to update it.
