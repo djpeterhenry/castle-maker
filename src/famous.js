@@ -1,5 +1,6 @@
 // Famous castles, simplified to the square blocks this tool builds with. Proportions come from published plans and photos.
 import { P, W, SIDES, layout, topLen } from './layout.js';
+import { hash } from './stone.js';
 
 /** slope: whether battlements and wide eaves are sloped underneath. It prints with less support; leave it off where thin eaves make the look */
 const start = (name, slope) => ({ v: 1, name, style: { finish: 'smooth', slope, scale: 100, seed: 7 }, parts: [], features: [] });
@@ -142,10 +143,9 @@ export function bunratty() {
   return d;
 }
 
-/** Ludwig II's fairy-tale palace: a tall hall, the great round stair tower, a square tower, and a gatehouse at the end of a long courtyard */
+/** Ludwig II's fairy-tale palace: a tall hall, the great round stair tower, a square tower, and a gatehouse at the end of two courtyards */
 export function neuschwanstein() {
   const d = start('Neuschwanstein', true);
-  yard(d, 'court', 'Courtyard', 78, 0, 110, 30, 5);                 // every edge ends under a wall
   // the Palas, with a turret on each corner and stair towers against both long sides
   steep(d, 'palas', 'Palas', 0, 0, 80, 32, 62, 'x', 1.6, { eaves: 2 });
   for (const [id, x, y] of [['p1', 0, 0], ['p2', 0, 32], ['p3', 80, 0], ['p4', 80, 32]]) hang(d, id, x, y, 50, 76, 9, 2.2);
@@ -154,7 +154,7 @@ export function neuschwanstein() {
   // a balcony tower on the west front
   steep(d, 'west', 'Throne hall front', -8, 8, 16, 16, 46, 'x', 1.4);
   for (const z of [12, 27, 41]) { row(d, 'palas', 'S', [-32, -23, -14, -5], z, 3.8, 8); row(d, 'palas', 'S', [22, 31], z, 3.8, 8); row(d, 'palas', 'N', [-32, -23, -14, -5], z, 3.8, 8); row(d, 'palas', 'N', [27, 34], z, 3.8, 8); }
-  row(d, 'palas', 'E', [-9, 0, 9], 41, 4, 9); row(d, 'palas', 'E', [-9, 9], 27, 4, 8); open(d, 'palas', 'E', 0, 5, 7, 14, true, 'Palace door'); row(d, 'west', 'W', [-3.6, 3.6], 10, 3, 8); row(d, 'west', 'W', [-3.6, 3.6], 28, 3, 8);
+  row(d, 'palas', 'E', [-9, 0, 9], 41, 4, 9); row(d, 'palas', 'E', [-9, 9], 27, 4, 8); open(d, 'palas', 'E', 0, 9, 7, 13, true, 'Palace door'); row(d, 'west', 'W', [-3.6, 3.6], 10, 3, 8); row(d, 'west', 'W', [-3.6, 3.6], 28, 3, 8);
   for (const z of [24, 50, 72]) { open(d, 'stair', 'N', 0, z, 3, 7); open(d, 'stair2', 'S', 0, z - 14, 2.6, 6); } for (const s of SIDES) open(d, 'stair', s, 0, 99.8, 3, 4.6);
   // north side: the Knights' House and the gallery running to the square tower
   steep(d, 'link', 'Gallery', 74, 26, 78, 10, 28, 'x', 1.4); steep(d, 'knights', 'Knights\' House', 90, 25, 42, 18, 42, 'x', 1.5); steep(d, 'kn2', 'Knights\' House gable', 103, 22, 15, 24, 44, 'y', 1.6);
@@ -162,15 +162,19 @@ export function neuschwanstein() {
   const sq = add(d, { id: 'square', kind: 'tower', name: 'Square tower', x: 146, y: 24, base: 0, nx: 4, ny: 4, overhang: 2.6, deck: 74, hatch: null });
   cone(d, 'sqtop', 'Tower top', sq.x + 8, sq.y + 8, 11, 92, 2, { base: 'square' }); for (const s of SIDES) { open(d, 'square', s, 0, 58, 3.4, 7); open(d, 'square', s, 0, 40, 2.6, 7); }
   steep(d, 'link2', 'Gallery', 158, 27, 30, 10, 24, 'x', 1.4); row(d, 'link2', 'S', [-6, 0, 6], 12, 3, 6); row(d, 'link2', 'N', [-9, 0, 9], 12, 3, 6); row(d, 'link', 'S', [27, 33], 12, 3, 7);
-  // south side: the Bower, its west end against the corner of the Palas, and a low wall on to the gate
+  // south side: the Bower, its west end against the corner of the Palas
   steep(d, 'bower', 'Bower', 77, -14, 47, 15, 40, 'x', 1.6); steep(d, 'bower2', 'Bower gable', 94, -18, 14, 21, 42, 'y', 1.6); hang(d, 'bt', 124, -14, 26, 44, 8, 2.2);
   row(d, 'bower', 'S', [-13.5, 12.5, 19.5], 14, 3.4, 7); row(d, 'bower', 'S', [-13.5, 12.5, 19.5], 27, 3.4, 7); row(d, 'bower2', 'S', [-3.4, 3.4], 14, 3, 7); row(d, 'bower2', 'S', [-3.4, 3.4], 27, 3, 7); row(d, 'bower', 'N', [-13.5, 12.5, 19.5], 14, 3.4, 7); row(d, 'bower', 'N', [-13.5, 12.5, 19.5], 27, 3.4, 7);
-  add(d, { id: 'swall', kind: 'tower', name: 'South wall', x: 118, y: -14, base: 0, nx: 12, ny: 3, overhang: 0, deck: 13, hatch: null });
   // the gatehouse
   steep(d, 'gate', 'Gatehouse', 182, -10, 16, 48, 34, 'y', 1.3); steep(d, 'gate2', 'Gate gable', 178, 3, 24, 22, 40, 'x', 1.4);
   cone(d, 'g1', 'Gate turret', 199, -9, 12, 48, 2); cone(d, 'g2', 'Gate turret', 199, 37, 12, 48, 2);
-  open(d, 'gate2', 'E', 0, 0, 9, 16, true, 'Gate'); open(d, 'gate2', 'W', 0, 5, 9, 13, true, 'Gate'); row(d, 'gate2', 'E', [-5, 5], 24, 3.4, 8); row(d, 'gate', 'E', [-16, 16], 20, 3.4, 7);
+  open(d, 'gate2', 'E', 0, 0, 9, 16, true, 'Gate'); open(d, 'gate2', 'W', 0, 4, 9, 14, true, 'Gate'); row(d, 'gate2', 'E', [-5, 5], 24, 3.4, 8); row(d, 'gate', 'E', [-16, 16], 20, 3.4, 7);
   for (const g of ['g1', 'g2']) { open(d, g, 'E', 0, 14, 2.4, 6); open(d, g, 'E', 0, 34, 2.4, 6); }
+  // the upper courtyard, and steps down to the lower one. The south side is open to the view, with only a low parapet: the wing planned there was never built
+  const up = 9, down = 4, edge = -9.5, low = (id, name, x, y, w, dd, h) => { yard(d, id, name, x, y, w, dd, h).faced = true; };
+  low('court', 'Upper courtyard', 78, 0, 72, 30, up); low('terrace', 'Terrace', 122, edge, 28, 10.5, up); low('lower', 'Lower courtyard', 148, edge, 36, 39.5, down);
+  low('par1', 'Terrace parapet', 122, edge, 28, 2.4, up + 2.6); low('par2', 'Courtyard parapet', 147.6, 1, 2.4, 25, up + 2.6); low('par3', 'Lower parapet', 149, edge, 34, 2.4, down + 2.6);
+  for (const k of [1, 2, 3]) low('step' + k, 'Step', 149, -7.5, 1 + 2.6 * (4 - k), 8.5, r2(down + (up - down) * k / 4));
   return d;
 }
 
@@ -254,3 +258,16 @@ export const FAMOUS = [
   { name: 'Eltz Castle', make: eltz, about: 'A family castle in a forest valley in Germany. Its crooked houses are squared up here.' },
   { name: 'Harlech Castle', make: harlech, about: 'One of Edward I\'s castles in Wales, begun in 1283: walls within walls and a massive gatehouse. Its slightly skewed plan is squared up here.' },
 ];
+
+// ---------- versions: a saved castle remembers which version of a famous one it came from ----------
+const print = d => hash(JSON.stringify([d.parts, d.features, !!d.style.slope])), now = new Map();
+const current = c => { if (!now.has(c.name)) now.set(c.name, print(c.make())); return now.get(c.name); };
+/** a fresh copy that knows where it came from */
+export function fresh(c) { const d = c.make(); d.from = { name: c.name, v: current(c) }; return d; }
+/** null, or the famous castle this one is an older version of; changed = it differs from what was opened, or nobody can tell */
+export function newer(doc) {
+  const c = FAMOUS.find(c => c.name === (doc.from?.name ?? doc.name)); if (!c) return null; const v = current(c), mine = print(doc);
+  if (mine === v || (doc.from?.seen ?? doc.from?.v) === v) return null; return { castle: c, changed: mine !== doc.from?.v, sure: !!doc.from?.v };
+}
+/** stop offering this version */
+export function keep(doc) { const c = newer(doc)?.castle; if (c) doc.from = { ...doc.from, name: c.name, seen: current(c) }; }

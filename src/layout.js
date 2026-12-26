@@ -7,7 +7,7 @@
 //           house  {x,y,base,w,d,height,ridge,floor,hatch}       ridge 'x'|'y' = gabled roof, 'peak' = sloped on all four sides, 'cone' = round, w across; height = its top;
 //                                                                eaves = how far the roof sticks out (2); solid = no room inside; posts: false = no corner posts inside; pitch = rise of the roof per mm (1)
 //           hang = true on a tower or house: base is a height, and it grows out of a wall there on a pointed foot
-//           yard   {x,y,w,d,h}                                   thin courtyard floor that joins separate parts
+//           yard   {x,y,w,d,h}                                   thin courtyard floor that joins separate parts; faced = stone sides, for terraces and low walls
 //           leanto {host,side,u,w,d,h}                           low sloped roof against another part
 // features: opening {host,side,u,z,w,h,arch}                     z above the host's base, or 'deck'
 //           ladder  {host,side,u}                                from the deck (or ground) below up to a tower's deck

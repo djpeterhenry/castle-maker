@@ -11,3 +11,11 @@ test('raising a house carries everything stacked on it', () => {
   const d = FAMOUS[2].make(), a = layout(d); setTop(d, d.parts.find(p => p.id === 'm2'), d.parts.find(p => p.id === 'm2').height + 10); const b = layout(d), up = id => b.parts.get(id).crown - a.parts.get(id).crown;
   assert.deepEqual(['m1', 'm2', 'm3', 'm5', 'gb3', 'w2'].map(id => Math.round(up(id))), [0, 10, 10, 10, 10, 0]);
 });
+test('an older copy of a famous castle is offered the newer one, and only then', async () => {
+  const { fresh, newer, keep } = await import('../src/famous.js'), again = d => JSON.parse(JSON.stringify(d)), c = FAMOUS.find(c => c.name === 'Neuschwanstein');
+  for (const f of FAMOUS) { assert.equal(newer(again(fresh(f))), null); assert.equal(newer(f.make()), null, 'saved before versions were kept, but the same'); }
+  const mine = again(fresh(c)); mine.features.pop(); assert.equal(newer(mine), null, 'my own change to the newest one is not old');
+  const old = again(fresh(c)); old.parts.pop(); old.features = old.features.filter(o => old.parts.some(p => p.id === o.host)); const bare = again(old); delete bare.from; const u = newer(bare); assert.ok(u.changed && !u.sure);
+  const stamped = again(old); stamped.from.v = 1; assert.deepEqual([newer(stamped).changed, newer(stamped).sure], [true, true]); stamped.name = 'Renamed'; assert.ok(newer(stamped)); keep(stamped); assert.equal(newer(again(stamped)), null); keep(bare); assert.equal(newer(again(bare)), null);
+  assert.equal(newer({ name: 'Badgerfell', style: {}, parts: [], features: [] }), null);
+});

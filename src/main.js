@@ -6,7 +6,7 @@ import model from './p2s/3dmodel.model.txt?raw';
 import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt } from './layout.js';
 import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addHere, wallsOf, freeSpans, DECKDOOR } from './generate.js';
 import { original } from './original.js';
-import { FAMOUS } from './famous.js';
+import { FAMOUS, fresh as freshCopy, newer, keep } from './famous.js';
 import { rng } from './stone.js';
 import { symmetrize, halfOf, centerLine, twin, mirrorCopy, setTop as raise, match, syncLinks, alignTo, spread, snapTo, free, mid } from './align.js';
 import { carvers } from './carvers.js';
@@ -291,7 +291,7 @@ function limit(o) {
   if (o.hang && typeof o.base === 'string') o.hang = undefined;
   if (o.kind === 'tower') { o.nx = clamp(Math.round(o.nx), 3, 36); o.ny = clamp(Math.round(o.ny), 3, 36); o.overhang = clamp(o.overhang, 0, Math.min(6, (topLen(Math.min(o.nx, o.ny)) - 6) / 2)); }
   else if (o.kind === 'house') { o.w = clamp(o.w, 8, 120); o.d = clamp(o.d, 8, 120); o.pitch = o.pitch === undefined ? undefined : clamp(o.pitch, .6, 3); const i = layout(doc).parts.get(o.id); o.height = clamp(o.height, i.base + i.rise + (o.solid ? .5 : 12), 245); o.eaves = o.eaves === undefined ? undefined : clamp(o.eaves, 1, 6); }
-  else if (o.kind === 'yard') { o.w = clamp(o.w, 8, 246); o.d = clamp(o.d, 8, 246); o.h = clamp(o.h, .8, 6); }
+  else if (o.kind === 'yard') { o.w = clamp(o.w, 1.6, 246); o.d = clamp(o.d, 1.6, 246); o.h = clamp(o.h, .8, 20); }
   else if (o.kind === 'leanto') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 6, len)); o.u = r1(clamp(o.u, -(len - o.w) / 2, (len - o.w) / 2)); o.d = clamp(o.d, 4, 30); o.h = r1(clamp(o.h, o.d * .64 + 6, h.z1 - h.base - 3)); }
   else if (o.kind === 'opening') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 1, Math.max(1, len - 5.6))); const m = Math.max(0, (len - o.w) / 2 - 2.8); o.u = r1(clamp(o.u, -m, m)); const top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.h = r1(clamp(o.h, 1, top - 2)); if (o.z !== 'deck') o.z = r1(clamp(o.z, 0, Math.max(0, top - o.h - 1.5))); }
 }
@@ -389,7 +389,7 @@ function leftPanel() {
     btn('New castle', () => { gen.seed = 1 + Math.floor(Math.random() * 99999); runGen(); }, { className: 'main wide' }),
     btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 10), height: r(1, 8), variety: r(1, 10), auto: true, towers: gen.towers, houses: gen.houses, symmetric: Math.random() < .3, round: ['square', 'mixed', 'mixed', 'round'][r(0, 3)], slope: gen.slope }; runGen(); }, { className: 'wide' }),
     btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
-    el('h2', { textContent: 'Famous castles' }), el('div', { className: 'grid' }, ...FAMOUS.map(c => btn(c.name.replace(' Castle', ''), () => { const d = c.make(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { title: c.about, className: doc.name === c.name ? 'on' : '' }))),
+    el('h2', { textContent: 'Famous castles' }), el('div', { className: 'grid' }, ...FAMOUS.map(c => btn(c.name.replace(' Castle', ''), () => { const d = freshCopy(c); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { title: c.about, className: doc.name === c.name ? 'on' : '' }))),
     el('p', { className: 'dim', textContent: FAMOUS.find(c => c.name === doc.name)?.about || 'Simplified versions. Change them like any other castle.' }));
 }
 const SIDE_NAMES = [['N', 'North'], ['E', 'East'], ['S', 'South'], ['W', 'West']];
@@ -402,7 +402,7 @@ function inspector(o) {
   if (o.kind === 'tower') out.push(choose('Shape', o.round ? 'round' : 'square', [['square', 'Square'], ['round', 'Round']], v => { o.round = v === 'round' || undefined; if (o.round) { o.nx = o.ny = Math.max(4, Math.min(o.nx, o.ny)); o.y = r1(o.y); } limit(o); }), ...(o.round ? [slider('Blocks across', o.nx, 3, 24, 1, set('nx'))] : [slider('Blocks east', o.nx, 3, 24, 1, set('nx')), slider('Blocks north', o.ny, 3, 24, 1, set('ny'))]), slider('Deck height', o.deck, 10, 130, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Overhang', o.overhang, 0, 6, .2, set('overhang')), stands(), ...bottom(), ...(o.round ? [] : [hatch()]));
   if (o.kind === 'house') out.push(slider('Width', o.w, 8, 120, .5, set('w')), ...(o.ridge === 'cone' ? [] : [slider('Depth', o.d, 8, 120, .5, set('d'))]), slider('Height', o.height, 20, 140, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Roof steepness', o.pitch ?? 1, .6, 3, .1, v => { const z = layout(doc).parts.get(o.id).z1; o.pitch = v; o.height = r1(z + layout(doc).parts.get(o.id).rise); limit(o); settle(); refresh(false); }), slider('Eaves', o.eaves ?? 2, 1, 6, .5, set('eaves')), choose('Roof', o.ridge, [['x', 'East to west'], ['y', 'North to south'], ['peak', 'Pointed'], ['cone', 'Round, with a cone']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), check('Solid, no room inside', !!o.solid, v => { o.solid = v || undefined; limit(o); }), stands(), ...bottom(), ...(o.ridge === 'cone' ? [] : [hatch()]));
   if (o.kind === 'leanto') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -30, 30, .5, set('u')), slider('Width', o.w, 6, 60, .5, set('w')), slider('Depth', o.d, 4, 24, .2, set('d')), slider('Height', o.h, 10, 60, .5, set('h')));
-  if (o.kind === 'yard') out.push(slider('Width', o.w, 8, 240, .5, set('w')), slider('Depth', o.d, 8, 240, .5, set('d')), slider('Thickness', o.h, .8, 6, .2, set('h')));
+  if (o.kind === 'yard') out.push(slider('Width', o.w, 2, 240, .5, set('w')), slider('Depth', o.d, 2, 240, .5, set('d')), slider('Thickness', o.h, .8, 20, .2, set('h')), check('Stone sides', !!o.faced, v => { o.faced = v || undefined; }));
   if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), check('Arched', !!o.arch, v => { o.arch = v; })); }
   if (o.kind === 'ladder') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; o.u = 0; }), slider('Position', o.u, -40, 40, .5, v => { const h = find(o.host), n = o.side === 'N' || o.side === 'S' ? h.nx : h.ny, m = (n - 1) / 2 * P - 3; o.u = r1(clamp(v, -m, m)); settle(); refresh(false); }));
   const tied = tiedTo(o); if (tied) out.push(el('p', { className: 'dim', textContent: `Linked: size and height follow ${tied} other part${tied > 1 ? 's' : ''}.` }));
@@ -504,7 +504,13 @@ function rightPanel() {
   $('picked').replaceChildren(...(!o ? [el('p', { className: 'dim', textContent: doc.parts.length ? 'Click a part to change it.' : 'Use Add to place the first piece.' })] : [el('h2', { textContent: also.length ? `${also.length + 1} selected` : 'Selected' }), ...wall, ...(also.length ? groupPanel() : inspector(o))]));
   nameWall(); $('m-castle').textContent = doc.sym && Object.keys(doc.sym).length ? 'Castle · symmetric ▾' : 'Castle ▾'; for (const b of $('picked').querySelectorAll('[id^=m-]')) b.setAttribute('aria-haspopup', 'dialog');
 }
-function panels() { if (dragging) return; leftPanel(); rightPanel(); showMenu(); }
+/** says when the open castle is an older version of a famous one */
+function news() {
+  const n = newer(doc), box = $('news'); box.hidden = !n; if (!n) return box.replaceChildren(); const name = n.castle.name;
+  box.replaceChildren(el('span', { textContent: `There is a newer version of ${name}. ${!n.changed ? '' : n.sure ? 'Updating replaces your changes; Undo brings them back.' : 'If you changed yours, updating replaces that; Undo brings it back.'}` }),
+    btn('Update', () => { const d = freshCopy(n.castle); d.style = { ...doc.style, slope: d.style.slope }; load(d); }, { className: 'main' }), btn('Keep mine', () => { keep(doc); commit(); }));
+}
+function panels() { if (dragging) return; leftPanel(); rightPanel(); showMenu(); news(); }
 
 // ---------- files ----------
 function give(data, name, type = 'application/octet-stream') { const a = el('a', { href: URL.createObjectURL(new Blob([data], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
