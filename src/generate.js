@@ -391,3 +391,19 @@ function tidyMirror(doc) {
   for (const id of moved) { const i = after.parts.get(id), was = before.parts.get(id); if (after.infos.some(j => j !== i && j.p.kind !== 'yard' && !moved.has(j.p.id) && hits(i.body, j.top) && !(before.parts.has(j.p.id) && hits(was.body, before.parts.get(j.p.id).top)))) { m.parts = m.parts.filter(p => p.id !== id && p.host !== id && p.base !== id); } }
   const left = new Set(m.parts.map(p => p.id)); m.parts = m.parts.filter(p => !p.host || left.has(p.host)); m.features = m.features.filter(f => m.parts.some(p => p.id === f.host)); return m;
 }
+
+const KINDS = { gate: GATE, door: DOOR, deckdoor: DECKDOOR, window: WINDOW, slit: SLIT };
+/** the sides of a part that something can go on; side = 'all' or one of them */
+export const wallsOf = (p, side) => SIDES.filter(s => (side === 'all' || s === side) && !(p.kind === 'leanto' && s === OPP[p.side]));
+/**
+ * Put a window, slit, door, gate, deck door or ladder on the chosen side of each part, as near as it fits to at = {side, u, z}.
+ * Returns one {p, side, o} per wall; o is null where there is no room, and size says what was tried. The same castle always gives the same places, so on a copy it is a preview.
+ */
+export function addHere(doc, parts, what, at) {
+  const K = KINDS[what], R = rng(1), out = [];
+  for (const p of parts) for (const side of wallsOf(p, at.side)) {
+    if (what === 'ladder' && p.kind !== 'tower') continue;
+    const o = K ? addAt(doc, p, side, { ...K }, at) : addLadder(doc, p, R, { sides: [side] }) || addLadder(doc, p, R, { ground: true, sides: [side] }); out.push({ p, side, o: o || null, size: K || { w: 5.2, h: null, z: 0 } });
+  }
+  return out;
+}

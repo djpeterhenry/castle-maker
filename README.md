@@ -17,7 +17,7 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 - **Hanging turret**: grows out of a wall or corner on a pointed foot, so it prints without support.
 - **Variety**: how often unusual features turn up. 0 is plain and regular; above 5, walls differ in height and tower styles mix.
 - **Add** (top bar): new towers, walls, houses and other pieces. **Castle**: symmetry, style and print scale.
-- **Windows, doors, arrow slits, ladders**: click the wall where you want one, then use Add to wall. Shift-click several parts to add to all of them.
+- **Windows, doors, arrow slits, ladders**: click the wall where you want one, then use Add to wall. A green outline shows where it will land; red means there is no room. Shift-click several parts to add to all of them.
 - **Under overhangs**: flat, or sloped at 45° so battlements and wide eaves need less support. Each castle keeps its own choice, under Style; generated castles use the one under Generate.
 
 ## How it works
