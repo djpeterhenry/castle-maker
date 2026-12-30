@@ -41,7 +41,7 @@ A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) 
 |---|---|
 | `src/layout.js` | The parts list and its dimensions: where decks, walls and openings end up |
 | `src/solid.js` | Turns the list into one watertight solid |
-| `src/stone.js` | Carves the walls into stones, sloped overhangs into corbel courses, and roofs into shingles |
+| `src/stone.js` | Carves the walls into stones that run on from part to part, sloped overhangs into corbel courses, and roofs into shingles |
 | `src/carvers.js` | Carves several surfaces at once and remembers the ones that have not changed |
 | `src/doors.js` | Working doors: the doors, their frames and hinges |
 | `src/openings.js` | What an opening is, and turning it into another kind |

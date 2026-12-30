@@ -55,10 +55,11 @@ export function plan(M3, T, solid, tags, doc, L) {
   // rows line up all around the castle
   const R0 = rng(hash('rows' + seed)), top = Math.max(...L.infos.map(i => i.crown)) + 9, lines = [0];
   while (lines.at(-1) < top) lines.push(lines.at(-1) + ROW * (.82 + .36 * R0()));
+  const joint = new Map();                                         // rows for parts that share a wall with another part
   const rowsOf = i => {
     const fit = (a, b, n) => Array.from({ length: n + 1 }, (_, k) => a + (b - a) * k / n);
     const upto = z => { const r = lines.filter(v => v > i.base + 1.4 && v < z - 1.4); return [i.base, ...r, z]; };
-    return i.p.bare ? upto(i.deck) : i.p.kind === 'tower' ? [...upto(L.slope && i.p.overhang ? i.zb - Math.min(i.p.overhang, i.zb - i.base - 1) : i.zb), ...L.slope && i.p.overhang ? [i.zb] : [], ...fit(i.zb, i.zb + PH, 3).slice(1), i.zb + PH + MH] : upto(i.crown + 2);
+    if (joint.has(i.p.id)) return joint.get(i.p.id); return i.p.bare ? upto(i.deck) : i.p.kind === 'tower' ? [...upto(L.slope && i.p.overhang ? i.zb - Math.min(i.p.overhang, i.zb - i.base - 1) : i.zb), ...L.slope && i.p.overhang ? [i.zb] : [], ...fit(i.zb, i.zb + PH, 3).slice(1), i.zb + PH + MH] : upto(i.crown + 2);
   };
   // frames around doors and windows
   const special = [], put = (ax, s, c, poly) => special.push({ ax, s, c, poly });
@@ -76,22 +77,52 @@ export function plan(M3, T, solid, tags, doc, L) {
       put(f.ax, f.s, f.c, q); put(f.ax, -f.s, f.c - f.s * W, q);
     }
   }
-  for (const [key, pl] of planes) {
+  const flats = []; for (const [key, pl] of planes) {
     if (pl.up) pl.tris = pl.raw.map(q => ccw(q.map(v => [v[1 - pl.ax], dot(v, pl.up)])));
-    const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue; const bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1];
-    const sp = pl.up ? [] : special.filter(q => q.ax === pl.ax && q.s === pl.s && Math.abs(q.c - pl.c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly);
-    const { part, feat, ax, s, c, n, up, d } = pl; jobs.push({ type: 'flat', part, ...feat && { feat }, seed: hash(key + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), rows: up ? null : rowsOf(L.parts.get(part)).filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1), frames: sp });
+    const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue; flats.push(Object.assign(pl, { key, reg, group: null }));
+  }
+  const walls = sharedWalls(M3, T, flats, L, lines, joint);
+  for (const pl of flats) {
+    const { part, feat, ax, s, c, n, up, d, reg } = pl, wall = walls.get(pl), bb = (wall?.reg || reg).bounds(), lo = bb.min[1], hi = bb.max[1];
+    const sp = up ? [] : special.filter(q => q.ax === ax && q.s === s && Math.abs(q.c - c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly), all = up ? null : rowsOf(L.parts.get(part)), used = up ? null : all.filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1 && !(joint.has(part) && (z > lo + .01 && z < lo + 1.4 || z < hi - .01 && z > hi - 1.4)));
+    jobs.push({ type: 'flat', part, ...feat && { feat }, seed: hash((wall?.key || pl.key) + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), ...wall && { wall: wall.reg.toPolygons() }, rows: used, ...!up && joint.has(part) && { odd: used.map(z => all.indexOf(z) % 2) }, frames: sp });
   }
   if (doc.style.shingles !== false) jobs.push(...planRoofs(M3, T, g, tags, L, seed, bent));
   jobs.push(...planRound(M3, T, bent, doc, L, rowsOf, special, seed));
   for (const j of jobs) j.key = keyOf(j);
   return jobs;
 }
+/**
+ * Where walls of several parts run on in one plane, the stones have to run on too. Finds those walls: each surface -> { key, reg: the whole wall },
+ * and gives the parts joined that way the same rows (into joint), with a joint at each of their tops, so rows also line up around their corners.
+ */
+function sharedWalls(M3, T, flats, L, lines, joint) {
+  const lead = new Map(), top = (m, a) => { while (m.has(a)) a = m.get(a); return a; }, link = (m, a, b) => { a = top(m, a); b = top(m, b); if (a !== b) m.set(b, a); }, kin = new Map(), out = new Map(), sets = new Map();
+  const planes = Map.groupBy(flats.filter(p => !p.up), p => [p.ax, p.s, p.c.toFixed(2)].join('|')), grown = p => p.grown ??= T(p.reg.offset(.02, 'Miter'));
+  for (const ps of planes.values()) for (let i = 0; i < ps.length; i++) for (let j = 0; j < i; j++) {
+    const a = ps[i].reg.bounds(), b = ps[j].reg.bounds(); if ([0, 1].some(k => a.min[k] > b.max[k] + .03 || b.min[k] > a.max[k] + .03)) continue;
+    if (T(grown(ps[i]).intersect(grown(ps[j]))).area() > .04) link(lead, ps[i], ps[j]);      // they touch along 1 mm or more
+  }
+  for (const p of flats) { const a = top(lead, p); if (!sets.has(a)) sets.set(a, []); sets.get(a).push(p); }
+  for (const ps of sets.values()) if (ps.length > 1) {
+    const w = { key: ps.map(p => p.key).sort().join('+'), reg: joined(M3, T, ps.flatMap(p => p.tris)) }; for (const p of ps) { out.set(p, w); link(kin, ps[0].part, p.part); }
+  }
+  const groups = Map.groupBy(new Set([...out.keys()].map(p => p.part)), id => top(kin, id));
+  for (const ids of groups.values()) {
+    const tops = ids.map(id => L.parts.get(id)).flatMap(i => i.p.kind !== 'tower' ? [] : i.p.bare ? [i.deck] : [...i.p.overhang ? [...L.slope ? [i.zb - Math.min(i.p.overhang, i.zb - i.base - 1)] : [], i.zb] : [], i.zb + PH, i.zb + PH + MH]).sort((a, b) => a - b);
+    const hard = tops.filter((z, k) => !tops.slice(0, k).some(v => z - v < .01)), rows = [0]; for (const z of hard) if (z - rows.at(-1) > 1.4) rows.push(z);
+    const blocks = ids.map(id => L.parts.get(id)).filter(i => i.p.kind === 'tower' && !i.p.bare).map(i => i.zb + PH);      // battlement blocks stay whole
+    const all = [...rows, ...lines.filter(v => rows.every(z => Math.abs(z - v) > 1.4) && !blocks.some(z => v > z && v < z + MH))].sort((a, b) => a - b), fixed = new Set(rows);
+    for (let k = 1; k + 1 < all.length; k++) if (!fixed.has(all[k]) && (fixed.has(all[k - 1]) || fixed.has(all[k + 1])) && Math.max(all[k] - all[k - 1], all[k + 1] - all[k]) > 3.7) all[k] = (all[k - 1] + all[k + 1]) / 2;      // no tall row next to a top
+    for (const id of ids) joint.set(id, all);
+  }
+  return out;
+}
 const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
 /** the same surface always gets the same key, whichever way the engine happened to cut it into triangles */
 function keyOf(job) {
   const outline = ps => ps.map(p => { const q = p.map(v => [r4(v[0]), r4(v[1])]); let k = 0; q.forEach((v, i) => { if (v[0] < q[k][0] || v[0] === q[k][0] && v[1] < q[k][1]) k = i; }); return [...q.slice(k), ...q.slice(0, k)].join(' '); }).sort().join(';');
-  const text = JSON.stringify(job, (k, v) => k === 'polys' ? outline(v) : typeof v === 'number' ? r4(v) : v);
+  const text = JSON.stringify(job, (k, v) => k === 'polys' || k === 'wall' ? outline(v) : typeof v === 'number' ? r4(v) : v);
   let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
   return `${job.type}|${job.part}|${text.length}|${(a >>> 0).toString(36)}|${(b >>> 0).toString(36)}`;
 }
@@ -111,7 +142,9 @@ export function grooves(M3, T, tags, d) {
 }
 
 function carveFlat(M3, T, tag, pl) {
-  const { Manifold, CrossSection } = M3, R = rng(pl.seed), rnd = (a, b) => a + (b - a) * R(), reg = T(new CrossSection(pl.polys)), bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1], polys = pl.polys;
+  const { Manifold, CrossSection } = M3, R = rng(pl.seed), rnd = (a, b) => a + (b - a) * R(), own = T(new CrossSection(pl.polys)), polys = pl.wall || pl.polys, whole = pl.wall ? T(new CrossSection(pl.wall)) : own, bb = whole.bounds(), lo = bb.min[1], hi = bb.max[1];
+    // on a wall shared with other parts every stone is worked out, so all of them get the same ones, but only the ones here are made; the hair of overlap leaves no fin between two parts
+    const reg = pl.wall ? T(T(own.offset(.01, 'Miter')).intersect(whole)) : own, mine = reg.bounds(), near = v => v.some(q => q[0] > mine.min[0] - .1) && v.some(q => q[0] < mine.max[0] + .1) && v.some(q => q[1] > mine.min[1] - .3) && v.some(q => q[1] < mine.max[1] + .3);
     const m2 = Math.max(1, Math.round((hi - lo) / 2.3)), Z = pl.up ? Array.from({ length: m2 + 1 }, (_, k) => lo + (hi - lo) * k / m2) : pl.rows;
     const spans = z => {                                            // where a row crosses the wall
       const x = []; for (const p of polys) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[1] > z) !== (b[1] > z)) x.push(a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1])); }
@@ -120,7 +153,7 @@ function carveFlat(M3, T, tag, pl) {
     const stone = (poly, end = false) => {                          // end: nothing above it on this wall, so its top edge stays flush with whatever leans out there
       const b = inset(poly, GB / 2), t = inset(poly, GT / 2); if (!b || !t) return null; const w0 = rnd(.02, .2);
       const mid = t.reduce((v, q) => v + q[1], 0) / t.length;
-      return T(Manifold.hull([...b.map(q => [q[0], q[1] - DROP, -IN]), ...t.map(q => [q[0] + rnd(-JIT, JIT), q[1] + (q[1] < mid ? low : v => v)(rnd(-JIT, JIT)), -(w => end && q[1] > mid ? .02 : w)(Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07))))])]));
+      const v = [...b.map(q => [q[0], q[1] - DROP, -IN]), ...t.map(q => [q[0] + rnd(-JIT, JIT), q[1] + (q[1] < mid ? low : v => v)(rnd(-JIT, JIT)), -(w => end && q[1] > mid ? .02 : w)(Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07))))])]; return pl.wall && !near(v) ? null : T(Manifold.hull(v));
     };
     /** under an overhang: each course starts a little further in and leans out over the one below. No groove runs along the slope, as its upper lip would hang in the air */
     const corbel = (a, c, z0, z1, first, last) => {
@@ -136,7 +169,7 @@ function carveFlat(M3, T, tag, pl) {
       const above = !pl.up && z1 < hi ? spans(z1 + .04) : null, ends = (a, b) => above && !above.some(q => q[0] < b && q[1] > a);   // part of a face can stop lower than the rest
       sp.forEach(([a, b], j) => {
         const n = Math.max(1, Math.round((b - a) / LEN)), f = Array.from({ length: n }, () => rnd(.65, 1.35));
-        if (n > 1) { const k = (i + pl.ax) % 2; f[0] = k ? 1.3 : .72; f[n - 1] = k ? 1.3 : .72; }     // long and short corner stones take turns
+        if (n > 1) { const k = ((pl.odd ? pl.odd[i] : i) + pl.ax) % 2; f[0] = k ? 1.3 : .72; f[n - 1] = k ? 1.3 : .72; }     // long and short corner stones take turns
         const tot = f.reduce((x, y) => x + y), u = [a]; for (const v of f) u.push(u.at(-1) + v / tot * (b - a));
         u[0] -= j ? Math.min(3, (a - sp[j - 1][1]) / 2) : 3; u[n] += j < sp.length - 1 ? Math.min(3, (sp[j + 1][0] - b) / 2) : 3;
         for (let k = 0; k < n; k++) { const m = pl.up ? corbel(u[k], u[k + 1], Z[i], Z[i + 1], !i, i + 2 === Z.length) : stone(rect(u[k], u[k + 1], z0, ends(u[k], u[k + 1]) ? z1 + .6 : z1), z1 > hi || ends(u[k], u[k + 1])); if (m) S.push(m); }
