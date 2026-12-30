@@ -1,5 +1,5 @@
 // The castle as a list of parts, and the numbers worked out from it. No 3D engine needed here.
-// Units are mm at 100%. x = east, y = north, z = up. A part's x,y is the low corner of its walls.
+// Units are mm when style.scale is 100, which the app shows as 91% (see FULL). x = east, y = north, z = up. A part's x,y is the low corner of its walls.
 //
 // base is 0 for the ground, or the id of the part it stands on: a tower's deck, or a house's walls (its roof then becomes a skirt around the upper part).
 //
@@ -17,6 +17,8 @@
 // a tower with bare = true has no battlements, for terraces and ledges. style.bottom closes the castle underneath.
 // u is the distance from the middle of that side, along +x or +y.
 
+export const FULL = 110;                      // the style.scale that people see as 100%: the size Carl's castles were printed at
+export const percent = scale => Math.round(scale / FULL * 100);
 export const W = 3.2, P = 6;                  // battlement block, spacing (so every gap is 2.8)
 export const PH = 8.2, MH = 3, FL = 2.4;      // parapet height, block height, deck slab thickness
 export const WT = 2.6, PT = 3, F = 2.6;       // wall, corner post, thickness from ceiling to floor above

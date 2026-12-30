@@ -1,9 +1,9 @@
 // Famous castles, simplified to the square blocks this tool builds with. Proportions come from published plans and photos.
-import { P, W, SIDES, layout, topLen } from './layout.js';
+import { FULL, P, W, SIDES, layout, topLen } from './layout.js';
 import { hash } from './stone.js';
 
 /** slope: whether battlements and wide eaves are sloped underneath. It prints with less support; leave it off where thin eaves make the look */
-const start = (name, slope) => ({ v: 1, name, style: { finish: 'smooth', slope, scale: 100, seed: 7 }, parts: [], features: [] });
+const start = (name, slope) => ({ v: 1, name, style: { finish: 'smooth', slope, scale: FULL, seed: 7 }, parts: [], features: [] });
 const r2 = v => Math.round(v * 100) / 100;
 const add = (d, p) => { d.parts.push(p); return p; };
 /** a tower given by its battlements: blocks nx x ny, the first one at grid position gx, gy */

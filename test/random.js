@@ -5,7 +5,7 @@ const N = +(process.env.N || 150), SHARDS = 5;
 export const check = (type, shard) => test(`random ${type} castles ${shard + 1}/${SHARDS} are watertight, in one piece, and fit the plate`, () => {
   const bad = []; let big = 0;
   for (let s = 1 + shard; s <= N; s += SHARDS) {
-    const scale = [100, 100, 75, 150][s % 4], k = scale / 100;
+    const scale = [110, 100, 75, 150][s % 4], k = scale / 100;
     const o = { seed: s, type, size: 1 + (s * 3) % 10, height: 1 + (s * 7) % 10, variety: (s * 5) % 11, symmetric: s % 5 === 3, towers: s % 3 ? null : s % 13, houses: s % 3 ? null : s % 9 }, doc = generate(o, { scale });
     assert.deepEqual(generate(o, { scale }), doc, 'same seed, same castle');
     const r = build(doc, { stone: s % 10 === 0 }), e = openEdges(weld(r.mesh)), w = Math.max(r.max[0] - r.min[0], r.max[1] - r.min[1]) * k; big = Math.max(big, w);

@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import BuildWorker from './worker.js?worker&inline';
 import settings from './p2s/project_settings.json?raw';
 import model from './p2s/3dmodel.model.txt?raw';
-import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt, stairsAt, isHole, portOf, DOORS } from './layout.js';
+import { FULL, percent, sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt, stairsAt, isHole, portOf, DOORS } from './layout.js';
 import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addHere, wallsOf, freeSpans, DECKDOOR, ONTOWERS } from './generate.js';
 import { SHAPES, FILLS, shapeOf, fillOf, kindFor, remember, setShape, setFill, setInside } from './openings.js';
 import { original } from './original.js';
@@ -537,8 +537,8 @@ function stylePanel() {
     ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : [])];
 }
 function printPanel() {
-  return [el('h2', { textContent: 'Print' }), slider('Scale %', doc.style.scale, 50, 200, 1, v => { const k = doc.style.scale; doc.style.scale = clamp(v, 20, 400); for (const o of doc.features) if (o.door) { o.w = r2(o.w * k / doc.style.scale); o.h = r2(o.h * k / doc.style.scale); } if (last) status(last, true); }),
-    el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` })];
+  return [el('h2', { textContent: 'Print' }), slider('Scale %', percent(doc.style.scale), 50, 200, 1, v => { const k = doc.style.scale; doc.style.scale = r2(clamp(v, 20, 400) * FULL / 100); for (const o of doc.features) if (o.door) { o.w = r2(o.w * k / doc.style.scale); o.h = r2(o.h * k / doc.style.scale); } if (last) status(last, true); }),
+    el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) * doc.style.scale / 500) * 5} mm wide when printed. A smaller scale fits a bigger castle on the plate, with finer detail.` })];
 }
 function addPanel() {
   return [el('h2', { textContent: 'Add a piece' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['wall', 'Wall'], ['house', 'House'], ['turret', 'Turret'], ['leanto', 'Lean-to'], ['yard', 'Floor']].map(([k, t]) => btn(t, () => add(k)))),
@@ -605,10 +605,10 @@ const fileName = () => (doc.name || 'castle').trim().replace(/[^\w-]+/g, '-').to
 async function output(kind) {
   const { r, error } = await exporter.ask({ stone: doc.style.finish === 'stone', check: true }); if (error || !r) return note(error || 'There is nothing to export yet.');
   if (r.open || r.pieces > 1) { if (!confirm(r.open ? 'This castle is not watertight, so it may not slice correctly. Export anyway?' : `This castle is in ${r.pieces} separate pieces. Export anyway?`)) return; }
-  const q = place(r, doc.style.scale), n = `${fileName()}-${doc.style.finish}-${doc.style.scale}`;
+  const q = place(r, doc.style.scale), n = `${fileName()}-${doc.style.finish}-${percent(doc.style.scale)}`;
   if (kind === 'stl') give(stl(q.castle), n + '.stl'); if (kind === '3mf') give(threeMf(q.castle), n + '.3mf'); if (kind === 'p2s') give(p2s(q, doc.name, { settings, model }), n + '-P2S.3mf');
   if (r.doors.length) {                                            // their own file, so they can be another color
-    const d = layDoors(r.doors), m = `${fileName()}-doors-${doc.style.scale}`; await new Promise(f => setTimeout(f, 400));
+    const d = layDoors(r.doors), m = `${fileName()}-doors-${percent(doc.style.scale)}`; await new Promise(f => setTimeout(f, 400));
     if (kind === 'stl') give(stl(d.castle), m + '.stl'); if (kind === '3mf') give(threeMf(d.castle), m + '.3mf'); if (kind === 'p2s') give(p2s(d, doc.name + ' doors', { settings, model }, true), m + '-P2S.3mf'); note(`Two files saved: the castle, and its ${r.doors.length > 1 ? 'doors' : 'door'} to print flat.`);
   }
 }

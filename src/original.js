@@ -1,6 +1,7 @@
 // The idealized version of the wooden castle, as a parts list
+import { FULL } from './layout.js';
 export const original = () => ({
-  v: 1, name: "Carl's First Castle", style: { finish: 'smooth', slope: false, scale: 100, seed: 7 },
+  v: 1, name: "Carl's First Castle", style: { finish: 'smooth', slope: false, scale: FULL, seed: 7 },
   parts: [
     { id: 'gate', kind: 'tower', name: 'Gate block', x: 3.6, y: 3.6, base: 0, nx: 7, ny: 7, overhang: 3.6, deck: 36.8, hatch: null },
     { id: 'tower', kind: 'tower', name: 'Tower', x: -5.2, y: 27.2, base: 0, nx: 5, ny: 5, overhang: 5, deck: 62, hatch: 'N' },

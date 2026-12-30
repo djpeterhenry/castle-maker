@@ -19,3 +19,7 @@ test('an older copy of a famous castle is offered the newer one, and only then',
   const stamped = again(old); stamped.from.v = 1; assert.deepEqual([newer(stamped).changed, newer(stamped).sure], [true, true]); stamped.name = 'Renamed'; assert.ok(newer(stamped)); keep(stamped); assert.equal(newer(again(stamped)), null); keep(bare); assert.equal(newer(again(bare)), null);
   assert.equal(newer({ name: 'Badgerfell', style: {}, parts: [], features: [] }), null);
 });
+test('every built-in castle fits the P2S at 100%', async () => {
+  const { original } = await import('../src/original.js'), { second } = await import('../src/second.js'), { FULL, percent } = await import('../src/layout.js');
+  for (const d of [original(), second(), ...FAMOUS.map(c => c.make())]) { assert.equal(percent(d.style.scale), 100); const r = build(d), s = [0, 1, 2].map(k => (r.max[k] - r.min[k]) * FULL / 100); assert.ok(Math.max(s[0], s[1]) + 10 <= 256 && s[2] <= 250, `${d.name} ${s.map(v => v.toFixed(0))}`); }
+});

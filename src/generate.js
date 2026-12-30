@@ -1,11 +1,11 @@
 // Random castles in the style of the original, always on the battlement grid.
-import { W, P, PH, FL, LW, SIDES, OPP, topLen, layout, sideOf, sideRect, grow, hits, inside, openingAt, ladderAt, stairsAt, portOf, isHole, doorAt, DOORS, WT } from './layout.js';
+import { FULL, W, P, PH, FL, LW, SIDES, OPP, topLen, layout, sideOf, sideRect, grow, hits, inside, openingAt, ladderAt, stairsAt, portOf, isHole, doorAt, DOORS, WT } from './layout.js';
 import { rng, hash } from './stone.js';
 import { symmetrize, dropLoose } from './align.js';
 
 let nextId = 1;
 export const newId = doc => { const used = new Set([...doc.parts, ...doc.features].map(o => o.id)); while (used.has('p' + nextId)) nextId++; return 'p' + nextId++; };
-export const emptyDoc = (style = {}) => ({ v: 1, name: 'Castle', style: { finish: 'smooth', slope: false, scale: 100, seed: 1, ...style }, parts: [], features: [] });
+export const emptyDoc = (style = {}) => ({ v: 1, name: 'Castle', style: { finish: 'smooth', slope: false, scale: FULL, seed: 1, ...style }, parts: [], features: [] });
 const r1 = v => Math.round(v * 10) / 10;
 
 /** stretches of a wall (as u ranges) with nothing in front of them between z0 and z1 */
