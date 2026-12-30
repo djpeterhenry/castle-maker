@@ -1,0 +1,17 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { build, M3 } from './engine.js'; import { weld, openEdges } from '../src/solid.js'; import { second } from '../src/second.js'; import { FAMOUS } from '../src/famous.js'; import { generate } from '../src/generate.js'; import { layout } from '../src/layout.js';
+const paved = (d, floors = true) => { d = JSON.parse(JSON.stringify(d)); d.style.finish = 'stone'; d.style.floors = floors || undefined; return build(d, { stone: true, keep: true }); };
+/** share of a deck, away from its walls, that is still there in a thin layer below the top */
+const left = (r, i, down) => { const t = i.body, z = i.z1 - down, b = new M3.Manifold.cube([t.x1 - t.x0 - 9, t.y1 - t.y0 - 9, .02]).translate([t.x0 + 4.5, t.y0 + 4.5, z]); return r.manifold.intersect(b).volume() / b.volume(); };
+test('paved floors are joints cut into level decks, and nothing else changes', () => {
+  for (const round of [undefined, true]) for (const bare of [undefined, true]) {
+    const d = { v: 1, name: 't', style: { seed: 4 }, features: [], parts: [{ id: 'a', kind: 'tower', name: 'a', x: 0, y: 0, base: 0, nx: 8, ny: 8, overhang: 0, deck: 30, hatch: null, round, bare }] }, i = layout(d).parts.get('a'), off = paved(d, false), on = paved(d);
+    assert.ok(on.max.every((v, k) => Math.abs(v - off.max[k]) < .01), 'same size'); assert.equal(on.pieces, 1); assert.equal(openEdges(weld(on.mesh)), 0);
+    if (!round) { const top = left(on, i, .03), under = left(on, i, .33); assert.ok(top > .7 && top < .93, `slabs cover ${top.toFixed(2)}`); assert.ok(under > .999, 'joints are .3 deep'); assert.ok(left(off, i, .03) > .999); }
+    const gone = off.manifold.subtract(on.manifold), deck = gone.intersect(new M3.Manifold.cube([200, 200, .36]).translate([-50, -50, 29.68])); assert.ok(gone.volume() > 40 && gone.volume() - deck.volume() < .1, 'only at the deck'); assert.ok(on.manifold.subtract(off.manifold).volume() < .1);      // the clean-up at the end moves other surfaces by a hair
+  }
+});
+test('every kind of castle can have paved floors', () => {
+  const some = [1, 2, 3, 4].map(seed => generate({ seed, type: ['compact', 'rambling', 'courtyard', 'grand'][seed % 4], size: 4, height: 3, variety: 5 }, {}));
+  for (const d of [second(), ...FAMOUS.filter(c => /Bodiam/.test(c.name)).map(c => c.make()), ...some]) { const r = paved(d); assert.equal(r.pieces, 1, d.name); assert.equal(openEdges(weld(r.mesh)), 0, d.name); assert.deepEqual(r.warnings, [], d.name); assert.ok(r.mesh.tags.length); }
+});

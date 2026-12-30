@@ -33,6 +33,7 @@ export function plan(M3, T, solid, tags, doc, L) {
   const seed = doc.style.seed || 1, jobs = [];
   // every flat, upright wall face of the finished castle, grouped by plane and part
   const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map(), bent = curved(g, tags, L);
+  if (doc.style.floors) jobs.push(...planFloors(M3, T, g, tags, L, seed));
   for (let r = 0; r < g.runOriginalID.length; r++) {
     const t = tags.get(g.runOriginalID[r]); if (!t || !['wall', 'slope', 'step'].includes(t.mat)) continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
@@ -131,7 +132,7 @@ function keyOf(job) {
 export function carveJob(M3, job) {
   const bin = [], T = m => (bin.push(m), m), mats = new Map(), tag = (m, mat) => { const o = T(m.asOriginal()); mats.set(o.originalID(), mat); return o; };
   try {
-    const m = { flat: carveFlat, roof: carveRoof, round: carveRound }[job.type](M3, T, tag, job); if (!m || m.isEmpty()) return null; const g = m.getMesh(), copy = a => a.slice();
+    const m = { flat: carveFlat, floor: carveFloor, roof: carveRoof, round: carveRound }[job.type](M3, T, tag, job); if (!m || m.isEmpty()) return null; const g = m.getMesh(), copy = a => a.slice();
     return { pos: copy(g.vertProperties), tri: copy(g.triVerts), from: copy(g.mergeFromVert), to: copy(g.mergeToVert), runs: copy(g.runIndex), mats: [...g.runOriginalID].map(id => mats.get(id)), part: job.part, feat: job.feat };
   } finally { for (const b of bin) b.delete(); }
 }
@@ -186,6 +187,46 @@ function carveFlat(M3, T, tag, pl) {
     m[1 - pl.ax] = 1; m[15] = 1;
     if (pl.up) for (let k = 0; k < 3; k++) { m[4 + k] = pl.up[k]; m[8 + k] = pl.n[k]; m[12 + k] = pl.n[k] * pl.d; } else { m[6] = 1; m[8 + pl.ax] = pl.s; m[12 + pl.ax] = pl.c; }
     return T(cut.transform(m));
+}
+
+// ---------- paved floors ----------
+const PD = .3, PG = .5, SLAB = 6, PAVE = 4.4;                      // groove depth and width, typical slab length, row height
+
+/** the decks and courtyard floors, one job for each stretch of floor at one height, whichever parts it belongs to */
+function planFloors(M3, T, g, tags, L, seed) {
+  const V = g.vertProperties, np = g.numProp, open = L.infos.filter(i => i.p.kind === 'tower' || i.p.kind === 'yard'), levels = new Map(), out = [];
+  for (let r = 0; r < g.runOriginalID.length; r++) {
+    if (!['wall', 'ground'].includes(tags.get(g.runOriginalID[r])?.mat)) continue;
+    for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
+      const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; }), z = q[0][2]; if (Math.abs(q[1][2] - z) > 1e-3 || Math.abs(q[2][2] - z) > 1e-3) continue;
+      if ((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]) < 1e-6) continue;      // facing up
+      const x = (q[0][0] + q[1][0] + q[2][0]) / 3, y = (q[0][1] + q[1][1] + q[2][1]) / 3, on = open.find(j => Math.abs(j.z1 - z) < .02 && x > j.top.x0 && x < j.top.x1 && y > j.top.y0 && y < j.top.y1); if (!on) continue;      // not the top of a battlement
+      const key = on.z1.toFixed(2); if (!levels.has(key)) levels.set(key, { z, part: on.p.id, tris: [] }); levels.get(key).tris.push(q.map(v => [v[0], v[1]]));
+    }
+  }
+  for (const [key, f] of levels) for (const reg of joined(M3, T, f.tris).decompose().map(T)) {
+    if (reg.area() < 6) continue; const b = reg.bounds(); out.push({ type: 'floor', part: f.part, seed: hash(['floor', key, r4(b.min[0]), r4(b.min[1]), seed].join('|')), z: f.z, polys: reg.toPolygons() });
+  }
+  return out;
+}
+/** slabs in uneven rows. Their tops all stay level, so things stand well on them: only the joints are cut */
+function carveFloor(M3, T, tag, job) {
+  const { CrossSection } = M3, R = rng(job.seed), rnd = (a, b) => a + (b - a) * R(), reg = T(new CrossSection(job.polys)), bb = reg.bounds(), size = [0, 1].map(k => bb.max[k] - bb.min[k]);
+  const ax = size[0] >= size[1] ? 0 : 1, at = (u, v) => ax ? [v, u] : [u, v], lo = bb.min[1 - ax], hi = bb.max[1 - ax], poly = p => T(new CrossSection([ax ? [...p].reverse() : p]));      // rows run the long way
+  const edges = job.polys.flatMap(p => p.flatMap((a, i) => { const b = p[(i + 1) % p.length]; return Math.abs(a[1 - ax] - b[1 - ax]) < .01 && Math.abs(a[ax] - b[ax]) > 2 ? [a[1 - ax]] : []; })).sort((a, b) => a - b);
+  const hard = [lo]; for (const e of edges) if (e - hard.at(-1) > 2.2 && hi - e > 2.2) hard.push(e); hard.push(hi);      // rows end where the floor does, at stairwells and steps in its outline too
+  const rows = [lo]; for (let k = 0; k + 1 < hard.length; k++) { const n = Math.max(1, Math.round((hard[k + 1] - hard[k]) / PAVE)), f = Array.from({ length: n }, () => rnd(.85, 1.15)), sum = f.reduce((a, b) => a + b); let v = hard[k]; for (const q of f) rows.push(v += q / sum * (hard[k + 1] - hard[k])); }
+  const slabs = [];
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const v0 = rows[i] - (i ? 0 : 2), v1 = rows[i + 1] + (i + 2 < rows.length ? 0 : 2), row = T(reg.intersect(poly([at(-1e3, v0), at(1e3, v0), at(1e3, v1), at(-1e3, v1)])));
+    for (const piece of row.decompose().map(T)) {
+      const b = piece.bounds(), a = b.min[ax], c = b.max[ax], n = Math.max(1, Math.round((c - a) / SLAB)), f = Array.from({ length: n }, () => rnd(.75, 1.25)); if (n > 1) { f[0] = i % 2 ? 1.2 : .65; f[n - 1] = i % 2 ? .65 : 1.2; }
+      const sum = f.reduce((x, y) => x + y), u = [a]; for (const v of f) u.push(u.at(-1) + v / sum * (c - a)); u[0] -= 2; u[n] += 2;
+      for (let k = 0; k < n; k++) { const j = () => rnd(-.12, .12), g = PG / 2, own = T(piece.intersect(poly([at(u[k] + g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v1 - g + j()), at(u[k] + g + j(), v1 - g + j())]))); slabs.push(T(T(own.offset(-.4, 'Miter')).offset(.4, 'Miter'))); }      // no slivers along walls
+    }
+  }
+  const joints = T(reg.subtract(T(CrossSection.union(slabs)))); if (joints.area() < .5) return null;
+  return T(tag(T(joints.extrude(PD + .2)), 'joint').translate([0, 0, job.z - PD]));
 }
 
 const SD = .5, STEP = .36, ROWS = 3.1, WIDE = 3.4, SLOT = .5, CAP = 1.7;   // groove depth, drop at each row, row spacing, shingle width, gap, ridge tile
