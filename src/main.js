@@ -431,7 +431,7 @@ const btn = (t, f, o = {}) => { const b = el('button', { textContent: t, ...o })
 const seg = (v, opts, set) => { const d = el('div', { className: 'seg group' }); for (const [k, t] of opts) d.append(btn(t, () => set(k), { className: k === v ? 'on' : '' })); return d; };
 
 let made = '';                                                      // tells a freshly generated castle from an edited one
-function runGen() { const g = generate({ ...gen, ...(gen.auto ? { towers: null, houses: null } : {}) }, { finish: doc.style.finish, slope: gen.slope, scale: doc.style.scale, ...doc.style.floors && { floors: true } }); made = g.parts.length + ':' + g.name; load(g); }
+function runGen() { const g = generate({ ...gen, ...(gen.auto ? { towers: null, houses: null } : {}) }, { finish: doc.style.finish, slope: gen.slope, scale: doc.style.scale, ...doc.style.floors && { floors: true }, ...doc.style.steps && { steps: true } }); made = g.parts.length + ':' + g.name; load(g); }
 function leftPanel() {
   const live = (k, label, min, max, tip) => { const s = slider(label, gen[k], min, max, 1, () => {}); s.title = tip; for (const i of s.querySelectorAll('input')) i.onchange = () => { if (i.value === '' || !isFinite(i.value)) return; gen[k] = clamp(Math.round(+i.value), min, max); runGen(); }; return s; };
   const few = FEWEST[gen.type], n = counts(doc), many = (v, w) => `${v} ${w}${v === 1 ? '' : 's'}`, short = [['towers', Math.max(few, gen.towers)], ['houses', gen.houses]].filter(([k, v]) => n[k] < v).map(([k, v]) => `${n[k]} of ${v} ${k}`), fresh = made && made === doc.parts.length + ':' + doc.name;
@@ -534,7 +534,7 @@ function stylePanel() {
   const any = sticksOut(layout(doc)), on = !!doc.style.slope, pick = seg(any ? on : null, UNDER, k => { doc.style.slope = k; commit(); }); if (!any) for (const b of pick.children) b.disabled = true;
   return [el('h2', { textContent: 'Style' }), check('Closed bottom', !!doc.style.bottom, v => { doc.style.bottom = v || undefined; }), row('Under overhangs', pick),
     el('p', { className: 'dim', textContent: !any ? 'Nothing on this castle sticks out far enough to slope.' : on ? 'Sloped overhangs need less support when printing.' : 'Flat overhangs need more support when printing. Sloped ones need less.' }),
-    ...(doc.style.finish === 'stone' ? [check('Stone floors', !!doc.style.floors, v => { doc.style.floors = v || undefined; }), check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : [])];
+    ...(doc.style.finish === 'stone' ? [check('Stone floors', !!doc.style.floors, v => { doc.style.floors = v || undefined; }), check('Stone stairs', !!doc.style.steps, v => { doc.style.steps = v || undefined; }), check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : [])];
 }
 function printPanel() {
   return [el('h2', { textContent: 'Print' }), slider('Scale %', percent(doc.style.scale), 50, 200, 1, v => { const k = doc.style.scale; doc.style.scale = r2(clamp(v, 20, 400) * FULL / 100); for (const o of doc.features) if (o.door) { o.w = r2(o.w * k / doc.style.scale); o.h = r2(o.h * k / doc.style.scale); } if (last) status(last, true); }),

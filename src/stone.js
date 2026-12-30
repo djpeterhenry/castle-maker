@@ -4,7 +4,7 @@
 // It happens in two steps, so walls can be carved side by side and kept when they have not changed:
 //   plan()     looks at the plain castle and lists the surfaces to carve, each as plain data with a key that says what it looks like
 //   carveJob() turns one of those into the grooves to cut away, using nothing but that data
-import { W, PH, MH, FL, LW, circle, sideOf, openingAt, ladderAt, portOf, isHole } from './layout.js';
+import { W, PH, MH, FL, LW, circle, sideOf, openingAt, ladderAt, portOf, isHole, stairsAt } from './layout.js';
 const D = .5, GT = .72, GB = .34;             // joint depth, width at the face, width at the bottom
 const JIT = .13, LEN = 4.3, ROW = 2.87;       // corner wobble, typical stone length, row height
 // The underside of a stone hangs over the joint below it. Slicers prop up anything flatter than about 20 degrees, so it has to rise
@@ -53,6 +53,7 @@ export function plan(M3, T, solid, tags, doc, L) {
       }
     }
   }
+  if (doc.style.steps) jobs.push(...planSteps(M3, T, g, tags, doc, L, seed));
   // rows line up all around the castle
   const R0 = rng(hash('rows' + seed)), top = Math.max(...L.infos.map(i => i.crown)) + 9, lines = [0];
   while (lines.at(-1) < top) lines.push(lines.at(-1) + ROW * (.82 + .36 * R0()));
@@ -132,8 +133,8 @@ function keyOf(job) {
 export function carveJob(M3, job) {
   const bin = [], T = m => (bin.push(m), m), mats = new Map(), tag = (m, mat) => { const o = T(m.asOriginal()); mats.set(o.originalID(), mat); return o; };
   try {
-    const m = { flat: carveFlat, floor: carveFloor, roof: carveRoof, round: carveRound }[job.type](M3, T, tag, job); if (!m || m.isEmpty()) return null; const g = m.getMesh(), copy = a => a.slice();
-    return { pos: copy(g.vertProperties), tri: copy(g.triVerts), from: copy(g.mergeFromVert), to: copy(g.mergeToVert), runs: copy(g.runIndex), mats: [...g.runOriginalID].map(id => mats.get(id)), part: job.part, feat: job.feat };
+    const m = { flat: carveFlat, floor: carveFloor, steps: carveSteps, roof: carveRoof, round: carveRound }[job.type](M3, T, tag, job); if (!m || m.isEmpty()) return null; const g = m.getMesh(), copy = a => a.slice();
+    return { pos: copy(g.vertProperties), tri: copy(g.triVerts), from: copy(g.mergeFromVert), to: copy(g.mergeToVert), runs: copy(g.runIndex), mats: [...g.runOriginalID].map(id => mats.get(id)), part: job.part, feat: job.feat, steps: job.type === 'steps' };
   } finally { for (const b of bin) b.delete(); }
 }
 /** the grooves of one surface, back in the engine */
@@ -227,6 +228,42 @@ function carveFloor(M3, T, tag, job) {
   }
   const joints = T(reg.subtract(T(CrossSection.union(slabs)))); if (joints.area() < .5) return null;
   return T(tag(T(joints.extrude(PD + .2)), 'joint').translate([0, 0, job.z - PD]));
+}
+
+/** stairs, one job for each flight: joints across every step that carry on down its front, in other places on the next step */
+function planSteps(M3, T, g, tags, doc, L, seed) {
+  const V = g.vertProperties, np = g.numProp, flights = new Map(), out = [], add = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+  for (const o of doc.features) if (o.kind === 'stairs') { const a = stairsAt(L, o); if (a) flights.set(o.id, { a, c: a.way ? 1 - a.f.ax : a.f.ax, s: a.way ? -a.way : a.f.s, treads: new Map(), fronts: new Map() }); }      // c, s: which way the fronts of the steps face
+  for (let r = 0; r < g.runOriginalID.length; r++) {
+    const t = tags.get(g.runOriginalID[r]), F = ['step', 'stair'].includes(t?.mat) && flights.get(t.feat); if (!F) continue;
+    for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
+      const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; }), n = cross(sub(q[1], q[0]), sub(q[2], q[0])), l = Math.hypot(...n); if (l < 1e-6) continue;
+      if (n[2] > .999 * l) add(F.treads, q[0][2].toFixed(2), q.map(v => [v[0], v[1]])); else if (n[F.c] * F.s > .999 * l) add(F.fronts, q[0][F.c].toFixed(2), ccw(q.map(v => [v[1 - F.c], v[2]])));
+    }
+  }
+  for (const [id, { a, c, s, treads, fronts }] of flights) {
+    const R = rng(hash('steps' + id + seed)), levels = [...treads].map(([z, tris]) => ({ z: +z, reg: joined(M3, T, tris) })).filter(v => v.reg.area() > 1).sort((p, q) => q.z - p.z), front = [...fronts].map(([p, tris]) => ({ p: +p, reg: joined(M3, T, tris) })).filter(v => v.reg.area() > 1);
+    const list = levels.flatMap(({ z, reg }, k) => {
+      const b = reg.bounds(), lo = b.min[1 - c], w = b.max[1 - c] - lo, n = Math.round(w / LEN); if (n < 2) return [];
+      const j = () => JIT * (2 * R() - 1), f = Array.from({ length: n }, () => .75 + .5 * R()); f[0] = k % 2 ? .72 : 1.3; f[n - 1] = n % 2 ? f[0] : k % 2 ? 1.3 : .72; const sum = f.reduce((x, y) => x + y); let u = lo;
+      const at = f.slice(0, -1).map(v => { u += v / sum * w; return [u + j(), u, u + j()]; });      // where a joint is at the back of the step, at its edge, and at the bottom of its front
+      return [{ z, at, polys: reg.toPolygons(), run: s > 0 ? [b.min[c], b.max[c]] : [b.max[c], b.min[c]], fronts: front.filter(v => { const q = v.reg.bounds(); return Math.abs(q.max[1] - z) < .05 && q.max[1] - q.min[1] < 5; }).map(v => ({ p: v.p, z0: v.reg.bounds().min[1], polys: v.reg.toPolygons() })) }];
+    });
+    if (list.length) out.push({ type: 'steps', part: a.h.p.id, feat: id, c, s, polys: [], levels: list });
+  }
+  return out;
+}
+/** the same joints as in the walls */
+function carveSteps(M3, T, tag, { c, s, levels }) {
+  const { Manifold, CrossSection } = M3, out = [], slab = polys => T(T(T(new CrossSection(polys)).extrude(D + .2)).translate([0, 0, -D]));
+  /** a joint from (u0, v0) to (u1, v1) on a face, narrower at the bottom */
+  const joint = (u0, v0, u1, v1) => T(Manifold.hull([[u0, v0], [u1, v1]].flatMap(([u, v]) => [-1, 1].flatMap(k => [[u + k * GB / 2, v, -D - .1], [u + k * GT / 2, v, 0], [u + k * GT / 2, v, .3]]))));
+  for (const { z, at, polys, run, fronts } of levels) {
+    const flat = T(Manifold.union(at.map(([back, edge]) => joint(back, run[0], edge, run[1])))), m = c ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] : [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    out.push(T(T(T(flat.transform(m)).intersect(slab(polys))).translate([0, 0, z])));
+    for (const { p, z0, polys: face } of fronts) { const m = new Array(16).fill(0); m[1 - c] = 1; m[6] = 1; m[8 + c] = s; m[12 + c] = p; m[15] = 1; out.push(T(T(T(Manifold.union(at.map(([, edge, foot]) => joint(edge, z, foot, z0)))).intersect(slab(face))).transform(m))); }
+  }
+  return T(tag(T(Manifold.union(out)), 'joint').translate([0, 0, 0]));
 }
 
 const SD = .5, STEP = .36, ROWS = 3.1, WIDE = 3.4, SLOT = .5, CAP = 1.7;   // groove depth, drop at each row, row spacing, shingle width, gap, ridge tile

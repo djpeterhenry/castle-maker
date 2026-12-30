@@ -239,8 +239,8 @@ export function makeBuilder(M3) {
     return { doc, t0, L, warnings, blockers, props, hung, stone, out, w, m, bin, tags, jobs: stone ? plan(M3, T, m, tags, doc, L) : [] };
   }
   function finish(s, carved = [], keep = false) {
-    bin = s.bin; tags = s.tags; const { t0, warnings, blockers, props, hung, stone, w } = s, data = b => { const q = b.getMesh(); return { pos: strip(q), tri: q.triVerts }; }; let { m } = s; const cuts = carved.filter(Boolean).map(d => grooves(M3, T, tags, d));
-    if (cuts.length) { const j = T(Manifold.union(cuts)); m = less(m, [w ? T(j.subtract(w)) : j]); }
+    bin = s.bin; tags = s.tags; const { t0, warnings, blockers, props, hung, stone, w } = s, data = b => { const q = b.getMesh(); return { pos: strip(q), tri: q.triVerts }; }; let { m } = s; const cut = steps => carved.filter(d => d && !!d.steps === steps).map(d => grooves(M3, T, tags, d)), cuts = cut(false), joints = cut(true);
+    if (cuts.length) { const j = T(Manifold.union(cuts)); m = less(m, [w ? T(j.subtract(w)) : j]); } if (joints.length) m = less(m, joints);      // ladders and door frames are never carved, but steps inside are
     if (stone) m = T(m.simplify(.004));
     let pieces = 1;
     const ps = m.decompose().map(T);

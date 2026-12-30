@@ -15,3 +15,10 @@ test('every kind of castle can have paved floors', () => {
   const some = [1, 2, 3, 4].map(seed => generate({ seed, type: ['compact', 'rambling', 'courtyard', 'grand'][seed % 4], size: 4, height: 3, variety: 5 }, {}));
   for (const d of [second(), ...FAMOUS.filter(c => /Bodiam/.test(c.name)).map(c => c.make()), ...some]) { const r = paved(d); assert.equal(r.pieces, 1, d.name); assert.equal(openEdges(weld(r.mesh)), 0, d.name); assert.deepEqual(r.warnings, [], d.name); assert.ok(r.mesh.tags.length); }
 });
+test('stone stairs only cut shallow joints into the steps, outside and inside, any way they run', () => {
+  for (const side of ['N', 'E', 'S', 'W']) for (const o of [{ way: 1 }, { way: -1 }, { way: 0 }, { way: 1, down: true }, { way: -1, down: true }]) {
+    const what = JSON.stringify({ side, ...o }), mk = steps => build({ v: 1, name: 't', style: { seed: 4, finish: 'stone', steps }, features: [{ id: 's', kind: 'stairs', host: 'a', side, u: 0, w: 8, ...o }], parts: [{ id: 'a', kind: 'tower', name: 'a', x: 0, y: 0, base: 0, nx: 9, ny: 9, overhang: 0, deck: 24, hatch: null }] }, { stone: true, keep: true });
+    const off = mk(undefined), on = mk(true), gone = off.manifold.subtract(on.manifold), n = Math.round(24 / 2.7); assert.equal(on.pieces, 1, what); assert.equal(openEdges(weld(on.mesh)), 0, what); assert.deepEqual(on.warnings, [], what);
+    const each = gone.volume() / n; assert.ok(each > .4 && each < 1.6, `${what}: ${each.toFixed(2)} mm3 a step`); assert.ok(on.manifold.subtract(off.manifold).volume() < .1, what);
+  }
+});
