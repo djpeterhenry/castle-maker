@@ -1,7 +1,7 @@
 // The second wooden castle: a courtyard over a ground floor, a terrace, a tall tower, ledges with stairs, working doors and cannons.
 // At 110% it is the size of the real one. Doors are real mm, so their openings are given as mm / 1.1.
 export const second = () => ({
-  v: 1, name: 'The second castle', style: { finish: 'smooth', slope: false, scale: 110, seed: 7, bottom: true },
+  v: 1, name: "Carl's Second Castle", style: { finish: 'smooth', slope: false, scale: 110, seed: 7, bottom: true },
   parts: [
     { id: 'court', kind: 'tower', name: 'Courtyard', x: 0, y: 0, base: 0, nx: 9, ny: 6, overhang: 0, deck: 23.8, hatch: null },
     { id: 'hall', kind: 'tower', name: 'Hall and terrace', x: 0, y: 30, base: 0, nx: 9, ny: 4, overhang: 0, deck: 42.2, hatch: null },

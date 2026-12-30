@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Generate and hand-edit 3D-printable toy castles",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite --open",

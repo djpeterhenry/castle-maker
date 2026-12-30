@@ -52,3 +52,7 @@ A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) 
 | `src/main.js` | The editor |
 
 `npm test` checks the original's size, hundreds of random castles, and castles after rough random edits: each must be watertight, and the generated ones must be a single piece that fits the plate.
+
+## License
+
+Castle Maker is licensed under the [GNU General Public License v3.0](LICENSE) or (at your option) any later version. The libraries it includes have [their own licenses](public/third-party-licenses.txt).
