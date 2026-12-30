@@ -61,7 +61,7 @@ export function plan(M3, T, solid, tags, doc, L) {
   const rowsOf = i => {
     const fit = (a, b, n) => Array.from({ length: n + 1 }, (_, k) => a + (b - a) * k / n);
     const upto = z => { const r = lines.filter(v => v > i.base + 1.4 && v < z - 1.4); return [i.base, ...r, z]; };
-    if (joint.has(i.p.id)) return joint.get(i.p.id); return i.p.bare ? upto(i.deck) : i.p.kind === 'tower' ? [...upto(L.slope && i.p.overhang ? i.zb - Math.min(i.p.overhang, i.zb - i.base - 1) : i.zb), ...L.slope && i.p.overhang ? [i.zb] : [], ...fit(i.zb, i.zb + PH, 3).slice(1), i.zb + PH + MH] : upto(i.crown + 2);
+    if (joint.has(i.p.id)) return joint.get(i.p.id)([]); return i.p.bare ? upto(i.deck) : i.p.kind === 'tower' ? [...upto(L.slope && i.p.overhang ? i.zb - Math.min(i.p.overhang, i.zb - i.base - 1) : i.zb), ...L.slope && i.p.overhang ? [i.zb] : [], ...fit(i.zb, i.zb + PH, 3).slice(1), i.zb + PH + MH] : upto(i.crown + 2);
   };
   // frames around doors and windows
   const special = [], put = (ax, s, c, poly) => special.push({ ax, s, c, poly });
@@ -83,11 +83,11 @@ export function plan(M3, T, solid, tags, doc, L) {
     if (pl.up) pl.tris = pl.raw.map(q => ccw(q.map(v => [v[1 - pl.ax], dot(v, pl.up)])));
     const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue; flats.push(Object.assign(pl, { key, reg, group: null }));
   }
-  const walls = sharedWalls(M3, T, flats, L, lines, joint);
+  const flights = doc.style.steps ? doc.features.flatMap(o => o.kind === 'stairs' && !o.down ? flightOf(L, o) || [] : []) : [], walls = sharedWalls(M3, T, flats, L, lines, joint, flights);
   for (const pl of flats) {
-    const { part, feat, ax, s, c, n, up, d, reg } = pl, wall = walls.get(pl), bb = (wall?.reg || reg).bounds(), lo = bb.min[1], hi = bb.max[1];
-    const sp = up ? [] : special.filter(q => q.ax === ax && q.s === s && Math.abs(q.c - c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly), all = up ? null : rowsOf(L.parts.get(part)), used = up ? null : all.filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1 && !(joint.has(part) && (z > lo + .01 && z < lo + 1.4 || z < hi - .01 && z > hi - 1.4)));
-    jobs.push({ type: 'flat', part, ...feat && { feat }, seed: hash((wall?.key || pl.key) + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), ...wall && { wall: wall.reg.toPolygons() }, rows: used, ...!up && joint.has(part) && { odd: used.map(z => all.indexOf(z) % 2) }, frames: sp });
+    const { part, feat, ax, s, c, n, up, d, reg } = pl, wall = walls.get(pl), here = up ? [] : flights.filter(q => (wall?.members || [pl]).some(m => meets(q, m))), side = here.filter(q => q.c !== ax && (wall?.members || [pl]).some(m => m.feat === q.id)), bb = (wall?.reg || reg).bounds(), lo = bb.min[1], hi = bb.max[1];
+    const sp = up ? [] : special.filter(q => q.ax === ax && q.s === s && Math.abs(q.c - c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly), all = up ? null : joint.has(part) ? joint.get(part)(here) : rowsOf(L.parts.get(part)), used = up ? null : all.filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1 && !(joint.has(part) && (z > lo + .01 && z < lo + 1.4 || z < hi - .01 && z > hi - 1.4)));
+    jobs.push({ type: 'flat', part, ...feat && { feat }, seed: hash((wall?.key || pl.key) + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), ...wall && { wall: wall.reg.toPolygons() }, rows: used, ...!up && joint.has(part) && { odd: used.map(z => all.indexOf(z) % 2) }, ...side.length && { steps: side.flatMap(q => q.treads.slice(1).map(t => ({ ...t, s: q.s }))) }, frames: sp });
   }
   if (doc.style.shingles !== false) jobs.push(...planRoofs(M3, T, g, tags, L, seed, bent));
   jobs.push(...planRound(M3, T, bent, doc, L, rowsOf, special, seed));
@@ -98,7 +98,7 @@ export function plan(M3, T, solid, tags, doc, L) {
  * Where walls of several parts, or the slopes under their battlements, run on in one plane, the stones have to run on too. Finds those walls: each surface -> { key, reg: the whole wall },
  * and gives the parts joined that way the same rows (into joint), with a joint at each of their tops, so rows also line up around their corners.
  */
-function sharedWalls(M3, T, flats, L, lines, joint) {
+function sharedWalls(M3, T, flats, L, lines, joint, flights) {
   const lead = new Map(), top = (m, a) => { while (m.has(a)) a = m.get(a); return a; }, link = (m, a, b) => { a = top(m, a); b = top(m, b); if (a !== b) m.set(b, a); }, kin = new Map(), out = new Map(), sets = new Map();
   const planes = Map.groupBy(flats, p => (p.up ? [p.ax, p.s, ...p.n.map(v => r4(v).toFixed(3)), p.d.toFixed(2)] : [p.ax, p.s, p.c.toFixed(2)]).join('|')), grown = p => p.grown ??= T(p.reg.offset(.02, 'Miter'));
   for (const ps of planes.values()) for (let i = 0; i < ps.length; i++) for (let j = 0; j < i; j++) {
@@ -107,19 +107,32 @@ function sharedWalls(M3, T, flats, L, lines, joint) {
   }
   for (const p of flats) { const a = top(lead, p); if (!sets.has(a)) sets.set(a, []); sets.get(a).push(p); }
   for (const ps of sets.values()) if (ps.length > 1) {
-    const w = { key: ps.map(p => p.key).sort().join('+'), reg: joined(M3, T, ps.flatMap(p => p.tris)) }; for (const p of ps) { out.set(p, w); if (!p.up) link(kin, ps[0].part, p.part); }
+    const w = { members: ps, key: ps.map(p => p.key).sort().join('+'), reg: joined(M3, T, ps.flatMap(p => p.tris)) }; for (const p of ps) { out.set(p, w); if (!p.up) link(kin, ps[0].part, p.part); }
   }
-  const groups = Map.groupBy(new Set([...out.keys()].filter(p => !p.up).map(p => p.part)), id => top(kin, id));
+  const groups = Map.groupBy(new Set([...[...out.keys()].filter(p => !p.up).map(p => p.part), ...flights.map(q => q.host)]), id => top(kin, id));
   for (const ids of groups.values()) {
-    const tops = ids.map(id => L.parts.get(id)).flatMap(i => i.p.kind !== 'tower' ? [] : i.p.bare ? [i.deck] : [...i.p.overhang ? [...L.slope ? [i.zb - Math.min(i.p.overhang, i.zb - i.base - 1)] : [], i.zb] : [], i.zb + PH, i.zb + PH + MH]).sort((a, b) => a - b);
-    const hard = tops.filter((z, k) => !tops.slice(0, k).some(v => z - v < .01)), rows = [0]; for (const z of hard) if (z - rows.at(-1) > 1.4) rows.push(z);
-    const blocks = ids.map(id => L.parts.get(id)).filter(i => i.p.kind === 'tower' && !i.p.bare).map(i => i.zb + PH);      // battlement blocks stay whole
-    const all = [...rows, ...lines.filter(v => rows.every(z => Math.abs(z - v) > 1.4) && !blocks.some(z => v > z && v < z + MH))].sort((a, b) => a - b), fixed = new Set(rows);
-    for (let k = 1; k + 1 < all.length; k++) if (!fixed.has(all[k]) && (fixed.has(all[k - 1]) || fixed.has(all[k + 1])) && Math.max(all[k] - all[k - 1], all[k + 1] - all[k]) > 3.7) all[k] = (all[k - 1] + all[k + 1]) / 2;      // no tall row next to a top
-    for (const id of ids) joint.set(id, all);
+    const infos = ids.map(id => L.parts.get(id)).filter(i => i.p.kind === 'tower'), mine = flights.filter(q => ids.includes(q.host)), known = new Map();
+    const tops = infos.flatMap(i => i.p.bare ? [i.deck] : [...i.p.overhang ? [...L.slope ? [i.zb - Math.min(i.p.overhang, i.zb - i.base - 1)] : [], i.zb] : [], i.zb + PH, i.zb + PH + MH]).sort((a, b) => a - b);
+    const blocks = infos.filter(i => !i.p.bare).map(i => i.zb + PH), whole = v => !blocks.some(z => v > z && v < z + MH), levels = q => q.treads.map(t => t.z);      // battlement blocks stay whole
+    /** the rows of a wall, given the stairs that meet it. Their steps are courses of that wall; elsewhere the tops come first and steps only where they fit in between */
+    const make = here => {
+      const rows = [0], take = zs => { for (const z of zs) if (rows.every(v => Math.abs(z - v) > 1.4)) rows.push(z); }; for (const q of here) take(levels(q)); take(tops); for (const q of mine) take(levels(q).filter(whole));
+      const fixed = new Set(rows), all = [...rows, ...lines.filter(v => rows.every(z => Math.abs(z - v) > 1.4) && whole(v))].sort((a, b) => a - b);
+      for (let k = 1; k + 1 < all.length; k++) if (!fixed.has(all[k]) && (fixed.has(all[k - 1]) || fixed.has(all[k + 1])) && Math.max(all[k] - all[k - 1], all[k + 1] - all[k]) > 3.7) all[k] = (all[k - 1] + all[k + 1]) / 2;      // no tall row next to a top
+      return all;
+    };
+    const rows = here => { const k = here.map(q => q.id).join('|'); if (!known.has(k)) known.set(k, make(here)); return known.get(k); }; for (const id of ids) joint.set(id, rows);
   }
   return out;
 }
+/** outside stairs: which way the fronts of their steps face (axis c, sign s), and each step's height, front edge and where the next one starts, from the top down */
+function flightOf(L, o) {
+  const a = stairsAt(L, o); if (!a) return null; const { f, way, poly } = a, c = way ? 1 - f.ax : f.ax, s = way ? -way : f.s, at = v => way ? f.mid + v : f.c + f.s * v, P = poly.slice(1, -1), treads = [];
+  for (let k = 0; k + 1 < P.length; k++) if (Math.abs(P[k][1] - P[k + 1][1]) < 1e-6) { const e = [at(P[k][0]), at(P[k + 1][0])].sort((p, q) => s * (q - p)); treads.push({ z: P[k][1], front: e[0], back: e[1] }); }
+  return { id: o.id, host: o.host, f, over: a.h.p.overhang, c, s, treads };
+}
+/** do these stairs run into this wall: their own sides, or the wall they stand against */
+const meets = (q, m) => m.feat ? m.feat === q.id : m.part === q.host && m.ax === q.f.ax && m.s === q.f.s && m.s * (q.f.c - m.c) > -.1 && m.s * (q.f.c - m.c) < q.over + .1;
 const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
 /** the same surface always gets the same key, whichever way the engine happened to cut it into triangles */
 function keyOf(job) {
@@ -152,10 +165,10 @@ function carveFlat(M3, T, tag, pl) {
       const x = []; for (const p of polys) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[1] > z) !== (b[1] > z)) x.push(a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1])); }
       x.sort((a, b) => a - b); const s = []; for (let i = 0; i + 1 < x.length; i += 2) if (x[i + 1] - x[i] > .3) s.push([x[i], x[i + 1]]); return s;
     };
-    const stone = (poly, end = false) => {                          // end: nothing above it on this wall, so its top edge stays flush with whatever leans out there
+    const stone = (poly, end = false, even = 0) => {                // end: nothing above it on this wall, so its top edge stays flush with whatever leans out there. even: 1 a level face, 2 straight edges too
       const b = inset(poly, GB / 2), t = inset(poly, GT / 2); if (!b || !t) return null; const w0 = rnd(.02, .2);
-      const mid = t.reduce((v, q) => v + q[1], 0) / t.length;
-      const v = [...b.map(q => [q[0], q[1] - DROP, -IN]), ...t.map(q => [q[0] + rnd(-JIT, JIT), q[1] + (q[1] < mid ? low : v => v)(rnd(-JIT, JIT)), -(w => end && q[1] > mid ? .02 : w)(Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07))))])]; return pl.wall && !near(v) ? null : T(Manifold.hull(v));
+      const wob = even > 1 ? 0 : JIT, mid = t.reduce((v, q) => v + q[1], 0) / t.length;
+      const v = [...b.map(q => [q[0], q[1] - DROP, -IN]), ...t.map(q => [q[0] + rnd(-wob, wob), q[1] + (q[1] < mid ? low : v => v)(rnd(-wob, wob)), -(w => even || end && q[1] > mid ? .02 : w)(Math.min(.3, Math.max(.02, w0 + rnd(-.07, .07))))])]; return pl.wall && !near(v) ? null : T(Manifold.hull(v));
     };
     /** under an overhang: each course starts a little further in and leans out over the one below. No groove runs along the slope, as its upper lip would hang in the air */
     const corbel = (a, c, z0, z1, first, last) => {
@@ -170,6 +183,14 @@ function carveFlat(M3, T, tag, pl) {
       if (z0 <= lo + .01) z0 = lo - 2; if (z1 >= hi - .01) z1 = hi + 2;      // no joint along the wall's own edges
       const above = !pl.up && z1 < hi ? spans(z1 + .04) : null, ends = (a, b) => above && !above.some(q => q[0] < b && q[1] > a);   // part of a face can stop lower than the rest
       sp.forEach(([a, b], j) => {
+        // a step's end stone is one block: it shows on top, in front and here, and reaches in under the next step, so it has no joint before that
+        const st = pl.steps?.find(q => Math.abs(q.z - Z[i + 1]) < .05 && Math.abs((q.s > 0 ? b : a) - q.front) < .15);
+        if (st) {
+          const deep = Math.abs(st.front - st.back), L = deep + rnd(.9, 2.2), rest = b - a - L, n = rest < 1.8 ? 0 : Math.max(1, Math.round(rest / LEN)), f = Array.from({ length: n }, () => rnd(.75, 1.25)), tot = f.reduce((x, y) => x + y, 0), u = [0, n ? L : b - a]; for (const v of f) u.push(u.at(-1) + v / tot * rest);
+          const x = u.map(v => st.s > 0 ? b - v : a + v); x[0] += st.s * 3; x[x.length - 1] -= st.s * Math.min(3, j && st.s > 0 ? (a - sp[j - 1][1]) / 2 : j < sp.length - 1 && st.s < 0 ? (sp[j + 1][0] - b) / 2 : 3);
+          for (let k = 0; k + 1 < x.length; k++) { const p = Math.min(x[k], x[k + 1]), q = Math.max(x[k], x[k + 1]), m = stone(rect(p, q, z0, ends(p, q) ? z1 + .6 : z1), z1 > hi || ends(p, q), k ? 0 : 1); if (m) S.push(m); }
+          const e = st.back - st.s * GT / 2, m = stone(rect(Math.min(e, x[0]), Math.max(e, x[0]), (Z[i] + z1) / 2, z1 + .6), true, 2); if (m) S.push(m); return;      // up to its top where that is a step
+        }
         const n = Math.max(1, Math.round((b - a) / LEN)), f = Array.from({ length: n }, () => rnd(.65, 1.35));
         if (n > 1) { const k = ((pl.odd ? pl.odd[i] : i) + pl.ax) % 2; f[0] = k ? 1.3 : .72; f[n - 1] = k ? 1.3 : .72; }     // long and short corner stones take turns
         const tot = f.reduce((x, y) => x + y), u = [a]; for (const v of f) u.push(u.at(-1) + v / tot * (b - a));
