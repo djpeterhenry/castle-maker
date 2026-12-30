@@ -98,10 +98,11 @@ export function addAt(doc, host, side, o, { u = 0, z = null } = {}) {
   const lim = (f.len - w) / 2 - (o.door ? 3.4 * L.k : 2.8), us = [u, 0]; for (let k = -Math.floor(lim * 2); k <= lim * 2; k++) us.push(k / 2);
   const line = [...new Set(us.map(v => r1(Math.max(-lim, Math.min(lim, v)))))].sort(near);
   const side2 = o.door === 'swing' ? 3.4 * L.k : .5;               // room beside a door for its handle when it is wide open
-  const clear = (v, z0, z1) => { const r = sideRect(f, v - w / 2 - side2, v + w / 2 + side2, .05, o.door ? (o.door === 'flip' ? o.h : w) - 1 : 2); const back = sideRect(f, v - w / 2 - .5, v + w / 2 + .5, -WT - (o.kind === 'cannon' ? 7 : 3), 0); return !wells.some(q => hits(back, q.solid) && q.foot < z1 && q.top > z0) && !busy(L, doc, i, side, v, w + (o.door ? Math.max(0, 7.2 * L.k - 6) : 0), z0, z1) && !ladders.some(q => hits(r, q.r) && q.z0 < z1 && q.z1 > z0) && !L.infos.some(j => j !== i && j.p.kind !== 'yard' && j.base < z1 && j.crown > z0 && hits(r, j.p.kind === 'tower' && z1 > j.zb || j.p.kind === 'house' && z1 > j.eave - 1 ? j.top : j.body)); };
+  const clear = (v, z0, z1) => { const r = sideRect(f, v - w / 2 - side2, v + w / 2 + side2, .05, o.door ? (o.door === 'flip' ? o.h : w) - 1 : 2); const back = sideRect(f, v - w / 2 - .5, v + w / 2 + .5, -WT - (o.kind === 'cannon' ? 7 : 3), 0); return !wells.some(q => hits(back, q.solid) && q.foot < z1 && q.top > z0) && !busy(L, doc, i, side, v, w + (o.door ? Math.max(0, 7.2 * L.k - 6) : 0), z0, z1) && !ladders.some(q => hits(r, q.r) && q.z0 < z1 && q.z1 > z0) && !L.infos.some(j => j !== i && j.p.kind !== 'yard' && j.base < z1 && j.crown > z0 && hits(r, j.p.kind === 'tower' && z1 > j.zb || j.p.kind === 'house' && z1 > j.eave - 1 ? j.top : j.body) && !(j.p.kind === 'tower' && Math.abs(j.deck - z0) < .01 && inside(r, grow(j.top, -W)))); };      // a door may open onto a deck, inside its battlements
   const put = (v, zz, h) => { const q = { id: newId(doc), kind: 'opening', host: host.id, side, ...o, w, h, u: v, z: zz }; if (q.kind === 'cannon') { delete q.w; delete q.h; } doc.features.push(q); return q; };
-  if (o.z === 'deck') { for (const v of line) { const a = openingAt(L, { ...o, w, host: host.id, side, u: v }); if (a && clear(v, a.z0, a.z1)) return put(v, 'deck', o.h); } return null; }
-  const top = (i.p.kind === 'tower' ? i.zb - (doc.style.slope ? i.p.overhang : 0) : i.p.kind === 'house' ? i.eave - 1 : i.crown - i.p.d * .64) - i.base, h = r1(Math.min(o.h, top - 4)), most = top - h - 1.5; if (h < 3 || h < o.h && (o.kind === 'cannon' || o.door)) return null;
+  const top = (i.p.kind === 'tower' ? i.zb - (doc.style.slope ? i.p.overhang : 0) : i.p.kind === 'house' ? i.eave - 1 : i.crown - i.p.d * .64) - i.base;
+  if (o.z === 'deck') { for (const v of line) { const a = openingAt(L, { ...o, w, host: host.id, side, u: v }); if (a && a.z1 <= i.base + top && clear(v, a.z0, a.z1)) return put(v, 'deck', o.h); } return null; }
+  const h = r1(Math.min(o.h, top - 4)), most = top - h - 1.5; if (h < 3 || h < o.h && (o.kind === 'cannon' || o.door)) return null;
   const want = Math.max(0, Math.min(most, z === null ? o.z : z - h / 2)), zs = [want]; if (o.z !== 0) for (let k = 1; k * 2 < top; k++) zs.push(want + k * 2, want - k * 2);
   for (const q of o.z === 0 ? [0] : zs) if (q >= (o.z === 0 ? 0 : Math.min(3, most)) && q <= most + .01) for (const v of line) if (clear(v, i.base + q, i.base + q + h)) return put(v, r1(q), h);
   return null;
@@ -417,26 +418,32 @@ function tidyMirror(doc) {
 }
 
 export const ONTOWERS = ['ladder', 'stairs', 'down'];              // these go up to a deck
-const KINDS = { gate: GATE, door: DOOR, deckdoor: DECKDOOR, window: WINDOW, slit: SLIT, cannon: CANNON };
+export const KINDS = { gate: GATE, door: DOOR, window: WINDOW, slit: SLIT, cannon: CANNON };
 /** a working door is the same real size at any print scale, so it is bigger in castle units when the castle is printed smaller */
-const working = (door, k) => ({ name: door === 'flip' ? 'Flip-up panel' : 'Working door', z: 0, w: r1(DOORS[door].size[0] * k), h: r1(DOORS[door].size[1] * k), arch: false, door });
-/** a working door on the ground, or on the deck beside the wall when that is closer to the spot */
-function addDoor(doc, host, side, K, at) {
-  const L = layout(doc), i = L.parts.get(host.id); if (i.body.round) return null; const d = at.z == null ? null : openingAt(L, { ...K, host: host.id, side, u: at.u || 0, z: 'deck' });
-  for (const z of d && Math.abs(d.z0 - i.base + K.h / 2 - at.z) < Math.abs(K.h / 2 - at.z) ? ['deck', 0] : [0]) { const o = addAt(doc, host, side, { ...K, z }, at); if (o && !doorAt(layout(doc), o).why) return o; if (o) doc.features.pop(); }
+const working = (door, k) => ({ name: door === 'flip' ? 'Flip-up panel' : 'Swinging door', z: 0, w: r1(DOORS[door].size[0] * k), h: r1(DOORS[door].size[1] * k), arch: false, door });
+const specOf = (kind, k) => kind === 'swing' || kind === 'flip' ? working(kind, k) : KINDS[kind];
+/**
+ * One opening of some kind (window, slit, door, gate, swing, flip, cannon) as near as it fits to at = {u, z}. Doors and gates stand on the ground, or on the deck beside the wall when that is
+ * closer to the spot; stand = false leaves one up in the wall. more = sizes to use instead of the usual ones.
+ */
+export function addKind(doc, host, side, kind, at, { more, stand = !['window', 'slit', 'cannon'].includes(kind) } = {}) {
+  const L = layout(doc), i = L.parts.get(host.id), K = { ...specOf(kind, L.k), ...more }, ok = o => { if (o && o.door && doorAt(layout(doc), o).why) { doc.features.splice(doc.features.indexOf(o), 1); return null; } return o; };
+  if (K.door && i.body.round) return null; if (!stand) return ok(addAt(doc, host, side, { ...K, z: K.z || 20 }, at));
+  const D = kind === 'door' && !more ? { ...DECKDOOR } : { ...K, z: 'deck' }, d = openingAt(L, { ...D, kind: 'opening', host: host.id, side, u: at.u || 0 }), up = d && d.z0 - i.base, none = at.z === null || at.z === undefined;
+  for (const q of none ? [K, D] : d && Math.abs(up + 4.5 - at.z) < Math.abs(4.5 - at.z) ? [D, K] : [K]) { const o = ok(addAt(doc, host, side, { ...q }, at)); if (o) return o; }
   return null;
 }
 /** the sides of a part that something can go on; side = 'all' or one of them */
 export const wallsOf = (p, side) => SIDES.filter(s => (side === 'all' || s === side) && !(p.kind === 'leanto' && s === OPP[p.side]));
 /**
- * Put a window, slit, door, gate, deck door, cannon, ladder or stairs on the chosen side of each part, as near as it fits to at = {side, u, z}.
+ * Put one of the kinds above, a ladder, stairs, or stairs down on the chosen side of each part, as near as it fits to at = {side, u, z}. Stairs go inside when there is no room outside, and the other way around.
  * Returns one {p, side, o} per wall; o is null where there is no room, and size says what was tried. The same castle always gives the same places, so on a copy it is a preview.
  */
 export function addHere(doc, parts, what, at) {
-  const L0 = layout(doc), snap = { swing: 'swing', flip: 'flip' }[what], K = snap ? working(snap, L0.k) : KINDS[what], R = rng(1), out = [];
+  const K = ONTOWERS.includes(what) ? null : specOf(what, layout(doc).k), R = rng(1), out = [], flight = (p, side, down) => addStairs(doc, p, side, { ...down ? WELL : STAIRS }, at);
   for (const p of parts) for (const side of wallsOf(p, at.side)) {
-    if (ONTOWERS.includes(what) && p.kind !== 'tower') continue;
-    const o = what === 'stairs' || what === 'down' ? addStairs(doc, p, side, { ...what === 'down' ? WELL : STAIRS }, at) : snap ? addDoor(doc, p, side, K, at) : K ? addAt(doc, p, side, { ...K }, at) : addLadder(doc, p, R, { sides: [side] }) || addLadder(doc, p, R, { ground: true, sides: [side] }); out.push({ p, side, o: o || null, size: K || { w: 5.2, h: null, z: 0 } });
+    if (!K && p.kind !== 'tower') continue;
+    const o = K ? addKind(doc, p, side, what, at) : what === 'ladder' ? addLadder(doc, p, R, { sides: [side] }) || addLadder(doc, p, R, { ground: true, sides: [side] }) : flight(p, side, what === 'down') || flight(p, side, what !== 'down'); out.push({ p, side, o: o || null, size: K || { w: 5.2, h: null, z: 0 } });
   }
   return out;
 }

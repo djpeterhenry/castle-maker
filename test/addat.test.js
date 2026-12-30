@@ -18,7 +18,7 @@ test('openings added anywhere on generated castles stay clear of each other and 
 });
 test('the preview on a copy lands exactly where the real thing does, one answer per wall', async () => {
   const { addHere, wallsOf } = await import('../src/generate.js'), { FAMOUS } = await import('../src/famous.js'); let put = 0, none = 0;
-  for (const name of ['Bodiam Castle', 'Eltz Castle', 'Dover Castle']) for (const what of ['window', 'slit', 'door', 'gate', 'deckdoor', 'ladder']) for (const at of [{ side: 'S', u: 3, z: 20 }, { side: 'all', u: 0, z: null }]) {
+  for (const name of ['Bodiam Castle', 'Eltz Castle', 'Dover Castle']) for (const what of ['window', 'slit', 'door', 'gate', 'cannon', 'ladder']) for (const at of [{ side: 'S', u: 3, z: 20 }, { side: 'all', u: 0, z: null }]) {
     const doc = FAMOUS.find(c => c.name === name).make(), parts = doc.parts.filter(p => p.kind === 'tower' || p.kind === 'house').slice(0, 4), copy = JSON.parse(JSON.stringify(doc)), n = doc.features.length, seen = addHere(copy, parts, what, at); assert.equal(doc.features.length, n);
     const real = addHere(doc, parts, what, at); const place = t => [t.p.id, t.side, t.o && { ...t.o, id: 0 }]; assert.deepEqual(seen.map(place), real.map(place)); assert.equal(doc.features.length - n, real.filter(t => t.o).length);
     if (what !== 'ladder') assert.equal(real.length, parts.reduce((k, p) => k + wallsOf(p, at.side).length, 0)); put += real.filter(t => t.o).length; none += real.filter(t => !t.o).length;

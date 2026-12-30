@@ -14,14 +14,15 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 - **Towers and houses**: Auto picks numbers that suit the size. Choose sets the totals to aim for, and the panel says so when they don't all fit.
 - **Famous castles**: the White Tower (Tower of London), Bodiam, Himeji, Dover, Bunratty, Neuschwanstein, Carcassonne, Eltz and Harlech, simplified and ready to edit.
 - **Tower shape**: Square, Mixed or Round for generated castles. Any tower can also be switched in its own panel, and any house can have a steeper roof or a cone.
-- **Hanging turret**: grows out of a wall or corner on a pointed foot, so it prints without support.
+- **Turret**: grows out of a wall or corner on a pointed foot, so it prints without support.
 - **Variety**: how often unusual features turn up. 0 is plain and regular; above 5, walls differ in height and tower styles mix.
 - **Selecting**: the piece under the pointer lights up with its name. Where pieces overlap, click the same place again for the next one behind.
-- **Add** (top bar): new towers, walls, houses and other pieces. **Castle**: symmetry, style and print scale.
-- **Windows, doors, arrow slits, ladders, stairs, cannons**: click the wall where you want one, then use Add to wall. A green outline shows where it will land; red means there is no room. Shift-click several parts to add to all of them.
+- **Add** (top bar): new towers, walls, houses, turrets, lean-tos and floors. For a round tower or a wide, low block, add a tower and change its settings. **Castle**: symmetry, style and print scale.
+- **Add to wall**: click the wall where you want something, then add an **Opening**, **Stairs** or a **Ladder**. A green outline shows where it will land; red means there is no room. Shift-click several parts to add to all of them.
+- **Openings**: near the ground or a deck you get a doorway, higher up a window. Then set what it's **Filled with** (nothing, a swinging door, a flip-up panel or a cannon) and its **Shape** (window, arrow slit, doorway or arched gate). Any opening can change later, several at once too, and the next one you add is like the last.
 - **Famous castles** get improved now and then. If the one you have open is an older version, the app offers to update it.
-- **Stairs**: solid steps along a wall or straight at it, up to a deck. The battlements open where they arrive. **Stairs down** go through the deck into the room below, with a way out at the foot.
-- **Working doors**: a door that swings or a panel that flips up, from Add to wall, or switch an existing square opening in its panel. They print flat in a second file and snap into the finished castle: the fixed pin goes in first, then the springy one clicks. Sizes come from a tested print and never scale. The castle file gets supports in those doorways, but none in the hinge holes.
+- **Stairs**: solid steps along a wall or straight at it, up to a deck. The battlements open where they arrive. Set **Where** to Inside and they go through the deck into the room below, with a way out at the foot.
+- **Working doors**: a door that swings or a panel that flips up, under Filled with. They print flat in a second file and snap into the finished castle: the fixed pin goes in first, then the springy one clicks. Sizes come from a tested print and never scale. The castle file gets supports in those doorways, but none in the hinge holes.
 - **Closed bottom** (Castle menu, Style): a flat floor under everything. Wide rooms get inside walls with doorways, so their ceilings print without support.
 - **Battlements** can be switched off for a tower or block, which makes a plain terrace or ledge.
 - **Test print**: `prints/test-piece-P2S.3mf`, about an hour and a half, has one of each detail worth trying before a big castle. `node prints/test-piece.mjs` rebuilds it.
@@ -39,6 +40,7 @@ A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) 
 | `src/stone.js` | Carves the walls into stones, sloped overhangs into corbel courses, and roofs into shingles |
 | `src/carvers.js` | Carves several surfaces at once and remembers the ones that have not changed |
 | `src/doors.js` | Working doors: the doors, their frames and hinges |
+| `src/openings.js` | What an opening is, and turning it into another kind |
 | `src/generate.js` | Random castles from a seed, in four layouts: compact, rambling, courtyard and grand |
 | `src/align.js` | Symmetry, matching, lining up, linked parts and drag guides |
 | `src/original.js`, `src/second.js` | The two wooden castles as parts lists |

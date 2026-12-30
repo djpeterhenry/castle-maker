@@ -3,8 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import BuildWorker from './worker.js?worker&inline';
 import settings from './p2s/project_settings.json?raw';
 import model from './p2s/3dmodel.model.txt?raw';
-import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt, stairsAt, isHole, portOf, doorAt, DOORS } from './layout.js';
+import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt, stairsAt, isHole, portOf, DOORS } from './layout.js';
 import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addHere, wallsOf, freeSpans, DECKDOOR, ONTOWERS } from './generate.js';
+import { SHAPES, FILLS, shapeOf, fillOf, kindFor, remember, setShape, setFill, setInside } from './openings.js';
 import { original } from './original.js';
 import { second } from './second.js';
 import { FAMOUS, fresh as freshCopy, newer, keep } from './famous.js';
@@ -159,7 +160,7 @@ function featureBox(L, o) {
   if (isHole(o)) { const a = openingAt(L, o); return a && boxOf(sideRect(a.f, a.u0, a.u1, -.3, .4), a.z0, a.z1); }
   const a = ladderAt(L, o); return a && boxOf(sideRect(a.f, o.u - 2.6, o.u + 2.6, -.5, a.run + 1), a.foot, a.top);
 }
-let what = 'window', ghosts = 0;                                  // what the outline on the wall stands for
+let what = 'opening', ghosts = 0;                                  // what the outline on the wall stands for
 const ghostMat = new THREE.MeshBasicMaterial({ color: '#08796c', side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true }), paneMat = new THREE.MeshBasicMaterial({ color: '#d8fff6', side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, opacity: .8 }), badMat = Object.assign(ghostMat.clone(), { color: new THREE.Color('#c01818') }), badPane = Object.assign(paneMat.clone(), { color: new THREE.Color('#ffd9d6') });
 const wallTop = i => i.p.kind === 'tower' ? i.zb : i.p.kind === 'house' ? i.eave - 1 : i.f ? i.z1 : i.crown;
 /** a strip from low(k) to high(k), k = 0..n */
@@ -208,8 +209,8 @@ function drawSel() {
   if (o && !dragging && (adding || spot && chosen().every(isPart))) {   // the wall that was picked, and where a window or whatever the menu points at would go
     const at = aimAt(), put = (m, k) => { m.renderOrder = k; m.userData.once = true; marks.add(m); };
     for (const p of hosts()) for (const s of wallsOf(p, at.side)) { const i = all.parts.get(p.id), f = sideOf(i.body, s), e = f.R ? f.R * Math.SQRT1_2 : f.len / 2; put(patch(f, -e, e, i.base, () => wallTop(i), .15, wallMat), 4); }
-    const tries = clone(doc), L = () => layout(tries);
-    for (const { p, side: s, o: q, size } of addHere(tries, hosts(), what, at)) {
+    const tries = clone(doc), kind = kindHere(what), L = () => layout(tries);
+    for (const { p, side: s, o: q, size } of addHere(tries, hosts(), kind, at)) {
       if (!q) gaps.push(s); if (!q && !adding) continue;
       if (q?.kind === 'ladder') { const a = ladderAt(L(), q); for (const m of ladderGhost(a, q)) put(m, 5); ghosts++; continue; }
       if (q?.kind === 'stairs') { for (const m of stairsGhost(stairsAt(L(), q))) put(m, 5); ghosts++; continue; } if (!q && ONTOWERS.includes(what)) { ghosts++; continue; }
@@ -228,7 +229,7 @@ function drawSel() {
       }
     } else { const b = featureBox(L, o); if (b) add(b); }
   }
-  nameWall(); $('hint').textContent = adding && o ? gaps.length && !(ghosts - gaps.length) ? noRoom(what, aimAt().side) : `The green outline shows where it will go.${gaps.length ? ' Red walls have no room.' : ''} Click a wall to choose another place.` : also.length ? 'Drag to move them together. Blue parts line up with or match the orange one. Shift-click adds or removes.' : !o ? 'Click a part to select it, shift-click for more. Drag to turn the view, right-drag to pan, scroll to zoom.' : dragging?.level ? dragging.level : deeper() ? `${label(sel)}. Click again for ${label(deeper())}.` : isPart(o) ? 'Click a wall to choose where a window or door goes. Drag to move, or pull the orange handles to resize.' : 'Drag it along the wall, or onto another wall.'; shade(); draw();
+  nameWall(); $('hint').textContent = adding && o ? gaps.length && !(ghosts - gaps.length) ? noRoom(aimAt().side) : `The green outline shows where it will go.${gaps.length ? ' Red walls have no room.' : ''} Click a wall to choose another place.` : also.length ? 'Drag to move them together. Blue parts line up with or match the orange one. Shift-click adds or removes.' : !o ? 'Click a part to select it, shift-click for more. Drag to turn the view, right-drag to pan, scroll to zoom.' : dragging?.level ? dragging.level : deeper() ? `${label(sel)}. Click again for ${label(deeper())}.` : isPart(o) ? 'Click a wall to choose where a window or door goes. Drag to move, or pull the orange handles to resize.' : 'Drag it along the wall, or onto another wall.'; shade(); draw();
 }
 function scaleHandles() { for (const m of marks.children) if (m.userData.handle) m.scale.setScalar(cam.position.distanceTo(m.position) * .0085); }
 
@@ -370,44 +371,38 @@ function beside(w, d) { const L = layout(doc), x = L.infos.length ? Math.max(...
 const hosts = () => [...new Set(chosen().map(o => isPart(o) ? o : find(o.host)))].filter(p => p && p.kind !== 'yard');
 const aimAt = () => { const o = find(sel); if (spot) return spot; if (!o || isPart(o)) return { side: facing()[0], u: 0, z: null }; const a = isHole(o) && openingAt(layout(doc), o); return { side: o.side, u: o.u, z: a ? r1((a.z0 + a.z1) / 2 - a.h.base) : null }; };
 const sideName = s => SIDE_NAMES.find(q => q[0] === s)?.[1].toLowerCase();
-const noRoom = (k, s) => { const where = s === 'all' ? 'any side' : `the ${sideName(s)} side`; return k === 'deckdoor' ? `There is no deck next to ${where} for a door to open onto. Try another side.` : `There is no room for that on ${where}. Try another side.`; };
+const noRoom = s => `There is no room for that on ${s === 'all' ? 'any side' : `the ${sideName(s)} side`}. Try another side.`;
+/** what a button in the wall menu adds right now */
+const kindHere = k => kindFor(doc, k, hosts()[0], aimAt(), find(sel));
 /** the button says which wall is chosen; the menu's outline shows the exact place */
 function nameWall() { const b = $('m-wall'); if (b) b.textContent = !spot ? 'Add to wall ▾' : spot.side === 'all' ? 'Add to all sides ▾' : `Add to ${sideName(spot.side)} ${hosts().length > 1 ? 'sides' : 'side'} ▾`; }
 function addToWalls(k) {
-  const at = aimAt(), tried = addHere(doc, hosts(), k, at), made = tried.filter(t => t.o).map(t => t.o.id); if (!made.length) return note(noRoom(k, at.side));
-  spot = { ...at }; sel = made[0]; also = made.slice(1); commit(); if (made.length < tried.length) note(`Added ${made.length} of ${tried.length}. The other walls have no room${k === 'deckdoor' ? ' or no deck beside them' : ''}.`);
+  const at = aimAt(), tried = addHere(doc, hosts(), kindHere(k), at), made = tried.filter(t => t.o).map(t => t.o.id); if (!made.length) return note(noRoom(at.side));
+  if (k === 'opening') remember(find(made[0])); spot = { ...at }; sel = made[0]; also = made.slice(1); commit(); if (made.length < tried.length) note(`Added ${made.length} of ${tried.length}. The other walls have no room.`);
 }
 function wallPanel() {
-  const on = hosts(); if (!on.length) return []; const at = aimAt(), turn = s => { spot = { ...at, auto: false, side: s, u: s === at.side ? at.u : 0 }; drawSel(); panels(); };
+  const on = hosts(); if (!on.length) return []; const at = aimAt(), turn = s => { spot = { ...at, auto: false, side: s, u: s === at.side ? at.u : 0 }; drawSel(); panels(); }, all = chosen(), holes = all.every(isHole), stairs = all.every(o => o.kind === 'stairs');
   return [el('h2', { textContent: on.length > 1 ? `Add to all ${on.length}` : `Add to ${on[0].name || 'this part'}` }), row('Side', seg(at.side, [...SIDE_NAMES.map(([k]) => [k, k]), ['all', 'All']], turn)),
-    el('div', { className: 'grid' }, ...[['window', 'Window'], ['slit', 'Arrow slit'], ['door', 'Door'], ['gate', 'Gate'], ['deckdoor', 'Deck door'], ['swing', 'Working door'], ['flip', 'Flip-up panel'], ['cannon', 'Cannon'], ...(on.some(p => p.kind === 'tower') ? [['ladder', 'Ladder'], ['stairs', 'Stairs'], ['down', 'Stairs down']] : [])].map(([k, t]) => btn(t, () => addToWalls(k), { value: k }))),
-    el('p', { className: 'dim', textContent: 'Click the wall where you want it, then press a button.' })];
-}
-const topOf = () => { const h = hostFor(p => p.kind === 'tower'); return h?.deck; };
-/** where a round tower of this width sits nicely over the nearest corner of the chosen block, or null */
-function againstCorner(w, o) {
-  const h = hostFor(p => p.kind === 'tower' && !p.round && p.nx > 4 && p.ny > 4); if (!h) return null; const L = layout(doc), b = L.parts.get(h.id).body, near = facing().slice(0, 2);
-  for (const [E, N] of [[near.includes('E'), near.includes('N')], [true, false], [false, false], [true, true], [false, true]]) { const x = (E ? b.x1 : b.x0) - w / 2, y = (N ? b.y1 : b.y0) - w / 2, r = { x0: x - o, x1: x + w + o, y0: y - o, y1: y + w + o }; if (!L.infos.some(j => j.p.id !== h.id && j.p.kind !== 'yard' && hits(r, j.top))) return { x: r1(x), y: r1(y) }; }
-  return null;
+    el('div', { className: 'grid' }, ...[['opening', 'Opening'], ...(on.some(p => p.kind === 'tower') ? [['stairs', 'Stairs'], ['ladder', 'Ladder']] : [])].map(([k, t]) => btn(t, () => addToWalls(k), { value: k }))),
+    ...(holes || stairs ? [el('h2', { textContent: all.length > 1 ? `The ${all.length} selected` : 'The selected one' }), ...(holes ? holeRows(all) : [whereRow(all)])] : []),
+    el('p', { className: 'dim', textContent: holes ? 'The next opening will be like this one.' : 'Click the wall where you want it, then press a button. An opening can become a window, doorway, gate, door or cannon once it is there.' })];
 }
 function add(what) {
   const R = rng(Math.random() * 1e9), isT = p => p.kind === 'tower', id = newId(doc); let o = null;
   const part = p => { doc.parts.push(p); return p; };
   if (what === 'tower') { const h = hostFor(p => isT(p) && p.nx > 4 && p.ny > 4); if (h) for (const [x, y] of facing().slice(0, 2).includes('S') ? [[-1, -1], [1, -1], [-1, 1], [1, 1]] : [[1, 1], [-1, 1], [1, -1], [-1, -1]]) if ((o = cornerTower(doc, h, x, y, R, 24))) break; o ??= part({ id, kind: 'tower', name: 'Tower', ...beside(17, 17), base: 0, nx: 5, ny: 5, overhang: 4, deck: 56, hatch: 'N' }); }
-  if (what === 'roundtower') o = part({ id, kind: 'tower', name: 'Round tower', ...againstCorner(20.2, 3.6) || beside(20, 20), base: 0, nx: 5, ny: 5, round: true, overhang: 3.5, deck: Math.max(48, (topOf() || 24) + 18), hatch: null });
   if (what === 'turret') {
     const h = hostFor(p => p.kind === 'tower' || p.kind === 'house'); if (!h) return note('Add a tower or house first; a turret hangs on its corner.'); const j = layout(doc).parts.get(h.id), [a, b] = facing(), E = [a, b].includes('E'), N = [a, b].includes('N'), w = 10, top = h.kind === 'tower' ? j.zb : j.eave, z = r1(Math.max(j.base + 8, top - 12));
     const c = j.body.round ? sideRect(sideOf(j.body, a), 0, 0, 0, 0) : { x0: E ? j.body.x1 : j.body.x0, y0: N ? j.body.y1 : j.body.y0 };
-    o = part({ id, kind: 'house', name: 'Hanging turret', x: r1(c.x0 - w / 2), y: r1(c.y0 - w / 2), base: z, hang: true, solid: true, w, d: w, height: r1(Math.max(j.crown - (h.kind === 'house' ? 6 : 0), top + 10) + w), ridge: 'cone', pitch: 1.8, floor: null, hatch: null });
+    o = part({ id, kind: 'house', name: 'Turret', x: r1(c.x0 - w / 2), y: r1(c.y0 - w / 2), base: z, hang: true, solid: true, w, d: w, height: r1(Math.max(j.crown - (h.kind === 'house' ? 6 : 0), top + 10) + w), ridge: 'cone', pitch: 1.8, floor: null, hatch: null });
   }
-  if (what === 'block') o = part({ id, kind: 'tower', name: 'Block', ...beside(32, 32), base: 0, nx: 7, ny: 7, overhang: 3.6, deck: 36, hatch: null });
   if (what === 'wall') {
     const h = hostFor(isT); if (h) for (const s of facing()) { const L = layout(doc), f = sideOf(L.parts.get(h.id).body, s), r = sideRect(f, -7.6, 7.6, -9.2, topLen(9) - 9.2), q = sideRect(f, -7, 7, 1, topLen(9) - 9.2); if (L.infos.some(j => j.p.id !== h.id && j.p.kind !== 'yard' && hits(q, j.body))) continue; o = part({ id, kind: 'tower', name: 'Wall', x: r1(r.x0 + 3.6), y: r1(r.y0 + 3.6), base: 0, nx: f.ax ? 3 : 9, ny: f.ax ? 9 : 3, overhang: 3.6, deck: Math.max(12, Math.min(26, h.deck - 12)), hatch: null }); break; }
     o ??= part({ id, kind: 'tower', name: 'Wall', ...beside(44, 8), base: 0, nx: 9, ny: 3, overhang: 3.6, deck: 26, hatch: null });
   }
   if (what === 'house') { const h = hostFor(isT); if (h) for (const s of facing()) if ((o = placeHouse(doc, h.id, s, R, { len: 22, rise: 32 }))) { addOpening(doc, o, { N: 'S', S: 'N', E: 'W', W: 'E' }[s], { ...DECKDOOR }); break; } o ??= part({ id, kind: 'house', name: 'House', ...beside(23, 16), base: 0, w: 23, d: 16, height: 40, ridge: 'x', floor: null, hatch: null }); }
   if (what === 'leanto') { const h = hostFor(p => p.kind === 'house') || hostFor(isT); if (!h) return; const L = layout(doc), i = L.parts.get(h.id), s = facing().find(q => { const f = freeSpans(L, i, q, 0, 25, 8, 0)[0]; return f && f[1] - f[0] > sideOf(i.body, q).len - 1; }) || facing()[0]; o = part({ id, kind: 'leanto', name: 'Lean-to', host: h.id, side: s, u: 0, w: r1(sideOf(i.body, s).len), d: 7.2, h: 24 }); }
-  if (what === 'yard') { const L = layout(doc); if (!L.infos.length) return; const b = f => L.infos.map(i => i.body[f]), x = Math.min(...b('x0')) + 3, y = Math.min(...b('y0')) + 3; o = part({ id, kind: 'yard', name: 'Courtyard floor', x: r1(x), y: r1(y), w: r1(Math.max(...b('x1')) - 3 - x), d: r1(Math.max(...b('y1')) - 3 - y), h: 1.6 }); }
+  if (what === 'yard') { const L = layout(doc); if (!L.infos.length) return; const b = f => L.infos.map(i => i.body[f]), x = Math.min(...b('x0')) + 3, y = Math.min(...b('y0')) + 3; o = part({ id, kind: 'yard', name: 'Floor', x: r1(x), y: r1(y), w: r1(Math.max(...b('x1')) - 3 - x), d: r1(Math.max(...b('y1')) - 3 - y), h: 1.6 }); }
   if (o) { sel = o.id; also = []; spot = null; limit(o); commit(); }
 }
 let noteTimer; function note(t) { $('hint').textContent = t; clearTimeout(noteTimer); noteTimer = setTimeout(drawSel, 4000); }
@@ -469,22 +464,26 @@ function inspector(o) {
   if (o.kind === 'house') out.push(slider('Width', o.w, 8, 120, .5, set('w')), ...(o.ridge === 'cone' ? [] : [slider('Depth', o.d, 8, 120, .5, set('d'))]), slider('Height', o.height, 20, 140, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Roof steepness', o.pitch ?? 1, .6, 3, .1, v => { const z = layout(doc).parts.get(o.id).z1; o.pitch = v; o.height = r1(z + layout(doc).parts.get(o.id).rise); limit(o); settle(); refresh(false); }), slider('Eaves', o.eaves ?? 2, 1, 6, .5, set('eaves')), choose('Roof', o.ridge, [['x', 'East to west'], ['y', 'North to south'], ['peak', 'Pointed'], ['cone', 'Round, with a cone']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), check('Solid, no room inside', !!o.solid, v => { o.solid = v || undefined; limit(o); }), stands(), ...bottom(), ...(o.ridge === 'cone' ? [] : [hatch()]));
   if (o.kind === 'leanto') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -30, 30, .5, set('u')), slider('Width', o.w, 6, 60, .5, set('w')), slider('Depth', o.d, 4, 24, .2, set('d')), slider('Height', o.h, 10, 60, .5, set('h')));
   if (o.kind === 'yard') out.push(slider('Width', o.w, 2, 240, .5, set('w')), slider('Depth', o.d, 2, 240, .5, set('d')), slider('Thickness', o.h, .8, 20, .2, set('h')), check('Stone sides', !!o.faced, v => { o.faced = v || undefined; }));
-  if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), ...(o.door ? [] : [check('Arched', !!o.arch, v => { o.arch = v; })]), ...doorRows(o)); }
-  if (o.kind === 'cannon') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), slider('Height up', o.z, 3, 100, .5, set('z')), slider('Barrel', o.r, 1.2, 3.5, .1, set('r')));
-  if (o.kind === 'stairs') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), choose('Climbing', String(o.way), ways(o), v => { o.way = +v; limit(o); }), slider('Position', o.u, -60, 60, .5, set('u')), slider('Width', o.w, 4, 30, .5, set('w')), slider('Steepness', o.steep ?? 1, .6, 1.5, .1, set('steep')));
+  if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(...holeRows([o]), choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), ...(o.door || o.z === 'deck' || o.z < 3 ? [] : [check('Arched', !!o.arch, v => { o.arch = v; })]), ...doorRows(o)); }
+  if (o.kind === 'cannon') out.push(...holeRows([o]), choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), slider('Height up', o.z, 3, 100, .5, set('z')), slider('Barrel', o.r, 1.2, 3.5, .1, set('r')));
+  if (o.kind === 'stairs') out.push(whereRow([o]), choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), choose('Climbing', String(o.way), ways(o), v => { o.way = +v; limit(o); }), slider('Position', o.u, -60, 60, .5, set('u')), slider('Width', o.w, 4, 30, .5, set('w')), slider('Steepness', o.steep ?? 1, .6, 1.5, .1, set('steep')));
   if (o.kind === 'ladder') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; o.u = 0; }), slider('Position', o.u, -40, 40, .5, v => { const h = find(o.host), n = o.side === 'N' || o.side === 'S' ? h.nx : h.ny, m = (n - 1) / 2 * P - 3; o.u = r1(clamp(v, -m, m)); settle(); refresh(false); }));
   const tied = tiedTo(o); if (tied) out.push(el('p', { className: 'dim', textContent: `Linked: size and height follow ${tied} other part${tied > 1 ? 's' : ''}.` }));
   out.push(el('div', { className: 'row3' }, btn('Duplicate', copy), btn('Delete', remove), ...more()));
   return out;
 }
-/** turns an opening into a working door and back */
+/** change every one of these with f(o), which says why it can't; the menu shows the value they share */
+function turnRow(label, list, opts, now, f) {
+  const vs = new Set(list.map(now)), mixed = vs.size > 1; return choose(label, mixed ? '?' : [...vs][0], mixed ? [['?', 'Mixed'], ...opts] : opts, v => {
+    if (v === '?') return; const bad = list.map(o => f(o, v)).filter(Boolean); if (bad.length) setTimeout(() => note(list.length > 1 ? `Changed ${list.length - bad.length} of ${list.length}. For the rest, ${bad[0]}.` : `Not here: ${bad[0]}.`), 0); });
+}
+/** what fills an opening, and its shape when nothing does: a door or cannon brings its own */
+const holeRows = list => [turnRow('Filled with', list, FILLS, fillOf, (o, v) => setFill(doc, o, v)), ...(list.some(fillOf) ? [] : [turnRow('Shape', list, SHAPES, shapeOf, (o, v) => setShape(doc, o, v))])];
+const whereRow = list => turnRow('Where', list, [['out', 'Outside'], ['in', 'Inside, through the deck']], o => o.down ? 'in' : 'out', (o, v) => setInside(doc, o, v === 'in'));
+/** the settings of a working door */
 function doorRows(o) {
-  const right = o.side === 'S' || o.side === 'E' ? 1 : -1;           // +u is on your right there, seen from outside
-  return [choose('Working door', o.door || '', [['', 'No, just an opening'], ['swing', 'Door that snaps in'], ['flip', 'Flip-up panel']], v => {
-    const was = clone(o), k = layout(doc).k; if (!v) { delete o.door; delete o.hinge; return; }
-    o.door = v; o.arch = false; if (!was.door || v !== was.door) { o.w = Math.max(v === was.door ? o.w : 0, DOORS[v].size[0] * k); o.h = DOORS[v].size[1] * k; } limit(o); const why = doorAt(layout(doc), o).why;
-    if (why) { for (const q of Object.keys(o)) delete o[q]; Object.assign(o, was); setTimeout(() => note(`Not here: ${why}.`), 0); }
-  }), ...(!o.door ? [] : [...(o.door === 'swing' ? [choose('Hinge', String((o.hinge || 1) * right), [['-1', 'Left, from outside'], ['1', 'Right, from outside']], v => { o.hinge = +v * right; })] : []), check('Wood grain', !o.smooth, v => { o.smooth = !v || undefined; }), ajarRow(), el('p', { className: 'dim', textContent: 'Prints flat in its own file, in any color, and snaps in. Its real size stays the same at any print scale.' })])];
+  if (!o.door) return []; const right = o.side === 'S' || o.side === 'E' ? 1 : -1;      // +u is on your right there, seen from outside
+  return [...(o.door === 'swing' ? [choose('Hinge', String((o.hinge || 1) * right), [['-1', 'Left, from outside'], ['1', 'Right, from outside']], v => { o.hinge = +v * right; })] : []), check('Wood grain', !o.smooth, v => { o.smooth = !v || undefined; }), ajarRow(), el('p', { className: 'dim', textContent: 'Prints flat in its own file, in any color, and snaps in. Its real size stays the same at any print scale.' })];
 }
 const ajarRow = () => row('Show doors', seg(ajar, [[false, 'Closed'], [true, 'Open']], v => { ajar = v; showDoors(); panels(); }));
 /** which way stairs can go: along the wall either way, or straight at it when they are outside */
@@ -517,9 +516,10 @@ function groupPanel() {
     const g = all.filter(o => o.kind === key.kind && free(o)), tied = g.length > 1 && g.every(o => o.link && o.link === key.link);
     if (g.length > 1) out.push(tied ? btn('Unlink', () => { for (const o of g) delete o.link; commit(); }, { className: 'wide' }) : btn('Link sizes and heights', () => { let n = 1; while (doc.parts.some(p => p.link === 'g' + n)) n++; for (const o of g) o.link = 'g' + n; commit(); }, { className: 'wide', title: 'From now on, resizing one resizes them all' }));
   } else if (wins) {
+    out.push(...holeRows(all));
     out.push(trio('Match', [act('Size', () => match(doc, key, others, 'size')), act('Height up', () => match(doc, key, others, 'height'))]));
     if (all.length > 2 && all.every(o => o.host === key.host && o.side === key.side)) out.push(trio('Even gaps', [act('Along the wall', () => spread(doc, all))]));
-  } else out.push(el('p', { className: 'dim', textContent: 'Pick only parts, or only doors and windows, to line them up or match them.' }));
+  } else if (all.every(o => o.kind === 'stairs')) out.push(whereRow(all)); else out.push(el('p', { className: 'dim', textContent: 'Pick only parts, or only doors and windows, to line them up or match them.' }));
   out.push(el('div', { className: 'row3' }, btn(`Delete all ${all.length}`, remove), ...more())); return out;
 }
 function symPanel() {
@@ -541,16 +541,16 @@ function printPanel() {
     el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` })];
 }
 function addPanel() {
-  return [el('h2', { textContent: 'Add a piece' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['roundtower', 'Round tower'], ['turret', 'Hanging turret'], ['block', 'Block'], ['wall', 'Wall'], ['house', 'House'], ['leanto', 'Lean-to'], ['yard', 'Yard floor']].map(([k, t]) => btn(t, () => add(k)))),
-    el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. To add windows, doors, stairs, ladders or cannons, click a wall.' })];
+  return [el('h2', { textContent: 'Add a piece' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['wall', 'Wall'], ['house', 'House'], ['turret', 'Turret'], ['leanto', 'Lean-to'], ['yard', 'Floor']].map(([k, t]) => btn(t, () => add(k)))),
+    el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. A tower can be made round, or wide and low, in its settings. For windows, doors, cannons, stairs and ladders, click a wall.' })];
 }
 
 // ---------- menus: one at a time, hanging from the button m-<name> ----------
 const MENUS = { castle: () => [...symPanel(), ...stylePanel(), ...(last?.doors.length ? [ajarRow()] : []), ...printPanel()], add: addPanel, wall: wallPanel, more: moreItems };
 const ONCE = ['add', 'more'];                                      // these close when something is picked; the others stay open
-function toggleMenu(k) { if (menu) { const was = menu; closeMenu(); if (was === k) return; } menu = k; if (k === 'wall') { what = 'window'; spot ??= { ...aimAt(), auto: true }; drawSel(); } showMenu(true); }
-function closeMenu(back) { const was = menu, b = was && $('m-' + was); menu = null; showMenu(); if (was === 'wall') { if (spot?.auto) spot = null; what = 'window'; drawSel(); } if (back) b?.focus(); }
-const pointAt = e => { const k = e.type === 'pointerleave' ? 'window' : e.target.closest('button[value]')?.value || 'window'; if (menu === 'wall' && k !== what) { what = k; drawSel(); } };   // the outline takes the shape of whatever is pointed at
+function toggleMenu(k) { if (menu) { const was = menu; closeMenu(); if (was === k) return; } menu = k; if (k === 'wall') { what = 'opening'; spot ??= { ...aimAt(), auto: true }; drawSel(); } showMenu(true); }
+function closeMenu(back) { const was = menu, b = was && $('m-' + was); menu = null; showMenu(); if (was === 'wall') { if (spot?.auto) spot = null; what = 'opening'; drawSel(); } if (back) b?.focus(); }
+const pointAt = e => { const k = e.type === 'pointerleave' ? 'opening' : e.target.closest('button[value]')?.value || 'opening'; if (menu === 'wall' && k !== what) { what = k; drawSel(); } };   // the outline takes the shape of whatever is pointed at
 for (const t of ['pointerover', 'pointerleave', 'focusin']) $('menu').addEventListener(t, pointAt);
 /** fill the open menu again, keeping the keyboard where it was */
 function showMenu(opened) {
