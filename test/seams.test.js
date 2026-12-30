@@ -44,3 +44,15 @@ test('along the edge of a paved ledge or a landing, the joints on top carry on d
   }
   for (const seed of [1, 2, 3, 4]) { const q = { id: 's', kind: 'stairs', host: 'a', side: 'S', u: 0, w: 12, way: 1 }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true }, features: [q], parts: [block('a', { nx: 11, deck: 24 })] }, m = build(d, { stone: true, keep: true }).manifold, a = stairsAt(layout(d), q), end = sideOf(a.h.top, 'S').mid + a.gate[1]; same(gaps(m, [.02, 11.9, .02], [end - .8, -11.95, 23.85], 1), gaps(m, [.02, 11.9, .02], [end - .3, -11.95, 22.7], 1), `landing, seed ${seed}`); }
 });
+test('stairs down start with a course too: the edge of the deck above the first step, with the joints of its floor', () => {
+  let n = 0;
+  for (const floors of [true, undefined]) for (const seed of [1, 2, 3]) for (const side of ['N', 'E', 'S', 'W']) for (const way of [1, -1]) {
+    const q = { id: 's', kind: 'stairs', host: 'a', side, u: 0, w: 9, way, down: true }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true, floors }, features: [q], parts: [block('a', { nx: 10, ny: 10, deck: 24 })] }, what = JSON.stringify({ floors, seed, side, way });
+    const r = build(d, { stone: true, keep: true }), a = stairsAt(layout(d), q), end = a.poly[0][0] - way * .3; assert.equal(r.pieces, 1, what); assert.equal(openEdges(weld(r.mesh)), 0, what);
+    /** middles of the gaps along the edge, `back` behind it and `down` below the deck */
+    const gaps = (back, down) => { const b = sideRect(a.f, ...[end + way * back, end + way * (back + .02)].sort((x, y) => x - y), -a.n0 - 8.95, -a.n0 - .05), k = b.x1 - b.x0 > 1 ? 0 : 1, p = r.manifold.intersect(new M3.Manifold.cube([b.x1 - b.x0, b.y1 - b.y0, .02]).translate([b.x0, b.y0, 24 - down])).decompose().map(m => { const q = m.boundingBox(); return [q.min[k], q.max[k]]; }).sort((x, y) => x[0] - y[0]); return p.slice(1).map((q, i) => (q[0] + p[i][1]) / 2); };
+    const e = sideRect(a.f, 0, 1, -a.n0 - 9, -a.n0), [lo, hi] = a.f.ax ? [e.y0, e.y1] : [e.x0, e.x1], face = gaps(.2, 1.2); if (!floors) { assert.ok(face.length, what); continue; }
+    const top = gaps(.35, .1).filter(v => Math.min(Math.abs(v - lo), Math.abs(v - hi)) > .8 || face.some(w => Math.abs(v - w) < .3)); n += face.length;      // a joint right at a corner stays on top assert.equal(face.length, top.length, `${what}: ${top.map(v => v.toFixed(1))} and ${face.map(v => v.toFixed(1))}`); face.forEach((v, i) => assert.ok(Math.abs(v - top[i]) < .3, what));
+  }
+  assert.ok(n > 12, `${n} joints`);
+});

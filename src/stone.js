@@ -246,13 +246,18 @@ function pave(M3, T, polys, seed) {
   const edges = polys.flatMap(p => p.flatMap((a, i) => { const b = p[(i + 1) % p.length]; return Math.abs(a[1 - ax] - b[1 - ax]) < .01 && Math.abs(a[ax] - b[ax]) > 2 ? [a[1 - ax]] : []; })).sort((a, b) => a - b);
   const hard = [lo]; for (const e of edges) if (e - hard.at(-1) > 2.2 && hi - e > 2.2) hard.push(e); hard.push(hi);      // rows end where the floor does, at stairwells and steps in its outline too
   const rows = [lo]; for (let k = 0; k + 1 < hard.length; k++) { const n = Math.max(1, Math.round((hard[k + 1] - hard[k]) / PAVE)), f = Array.from({ length: n }, () => rnd(.85, 1.15)), sum = f.reduce((a, b) => a + b); let v = hard[k]; for (const q of f) rows.push(v += q / sum * (hard[k + 1] - hard[k])); }
+  /** what a slab needs to reach the edge where the floor ends beside its row, as along an opening: a joint there would be a thin ledge */
+  const out = (piece, own, v0, v1) => {
+    if (own.isEmpty()) return []; const b = own.bounds(), u0 = b.min[ax], u1 = b.max[ax];
+    return [[v0, b.min[1 - ax] + .3, .5], [v1, b.max[1 - ax] - .3, -.5]].map(([v, w, d]) => T(T(piece.intersect(poly([at(u0, Math.min(v, w)), at(u1, Math.min(v, w)), at(u1, Math.max(v, w)), at(u0, Math.max(v, w))]))).subtract(T(reg.translate(at(0, d + Math.sign(d) * Math.abs(w - v))))))).filter(q => !q.isEmpty());
+  };
   const slabs = [];
   for (let i = 0; i + 1 < rows.length; i++) {
     const v0 = rows[i] - (i ? 0 : 2), v1 = rows[i + 1] + (i + 2 < rows.length ? 0 : 2), row = T(reg.intersect(poly([at(-1e3, v0), at(1e3, v0), at(1e3, v1), at(-1e3, v1)])));
     for (const piece of row.decompose().map(T)) {
       const b = piece.bounds(), a = b.min[ax], c = b.max[ax], n = Math.max(1, Math.round((c - a) / SLAB)), f = Array.from({ length: n }, () => rnd(.75, 1.25)); if (n > 1) { f[0] = i % 2 ? 1.2 : .65; f[n - 1] = i % 2 ? .65 : 1.2; }
       const sum = f.reduce((x, y) => x + y), u = [a]; for (const v of f) u.push(u.at(-1) + v / sum * (c - a)); u[0] -= 2; u[n] += 2;
-      for (let k = 0; k < n; k++) { const j = () => rnd(-.12, .12), g = PG / 2, own = T(piece.intersect(poly([at(u[k] + g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v1 - g + j()), at(u[k] + g + j(), v1 - g + j())]))); slabs.push(T(T(own.offset(-.4, 'Miter')).offset(.4, 'Miter'))); }      // no slivers along walls
+      for (let k = 0; k < n; k++) { const j = () => rnd(-.12, .12), g = PG / 2, own = T(piece.intersect(poly([at(u[k] + g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v1 - g + j()), at(u[k] + g + j(), v1 - g + j())]))), whole = T(CrossSection.union([own, ...out(piece, own, v0, v1)])); slabs.push(T(T(whole.offset(-.4, 'Miter')).offset(.4, 'Miter'))); }      // no slivers along walls
     }
   }
   return T(CrossSection.union(slabs));
@@ -273,14 +278,29 @@ function planSteps(M3, T, g, tags, doc, L, seed, edges) {
       if (n[2] > .999 * l) add(F.treads, q[0][2].toFixed(2), q.map(v => [v[0], v[1]])); else if (n[F.c] * F.s > .999 * l) add(F.fronts, q[0][F.c].toFixed(2), ccw(q.map(v => [v[1 - F.c], v[2]])));
     }
   }
+  /** stairs down start with the edge of the deck: a course like the steps below it, with the joints of the floor above if that is paved */
+  const riser = (a, c, s, first) => {
+    const b = first.reg.bounds(), p = a.hole[(c ? 'y' : 'x') + (s > 0 ? 0 : 1)], lo = b.min[1 - c], hi = b.max[1 - c], tris = [];
+    for (let i = 0; i < g.triVerts.length; i += 3) {
+      const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; }); if (q.some(v => Math.abs(v[c] - p) > .01 || v[2] < first.z - .05 || v[2] > a.top + .05)) continue;
+      if (cross(sub(q[1], q[0]), sub(q[2], q[0]))[c] * s > 1e-6) tris.push(ccw(q.map(v => [v[1 - c], v[2]])));
+    }
+    if (!tris.length) return null; const reg = T(joined(M3, T, tris).intersect(T(new M3.CrossSection([[[lo, first.z], [hi, first.z], [hi, a.top], [lo, a.top]]])))); if (reg.area() < 1) return null;
+    const floor = edges.filter(e => Math.abs(e.z - a.top) < .01).flatMap(e => e.meet(c, s, p)), R = rng(hash('edge' + a.h.p.id + r4(p) + seed)), n = Math.round((hi - lo) / LEN);
+    const at = doc.style.floors ? floor.flatMap(q => q.at).filter(v => v > lo + .6 && v < hi - .6) : Array.from({ length: Math.max(0, n - 1) }, (_, k) => lo + (k + 1 + .3 * (R() - .5)) / n * (hi - lo)); if (!at.length) return null;
+    return { z: a.top, at: at.map(v => [v, v, v + JIT * (2 * R() - 1)]), polys: [], run: [p, p], fronts: [{ p, z0: reg.bounds().min[1], polys: reg.toPolygons() }] };
+  };
   for (const [id, { a, c, s, treads, fronts }] of flights) {
-    const R = rng(hash('steps' + id + seed)), levels = [...treads].map(([z, tris]) => ({ z: +z, reg: joined(M3, T, tris) })).filter(v => v.reg.area() > 1).sort((p, q) => q.z - p.z), front = [...fronts].map(([p, tris]) => ({ p: +p, reg: joined(M3, T, tris) })).filter(v => v.reg.area() > 1);
-    const list = levels.flatMap(({ z, reg }, k) => {
+    const levels = [...treads].map(([z, tris]) => ({ z: +z, reg: joined(M3, T, tris) })).filter(v => v.reg.area() > 1).sort((p, q) => q.z - p.z), front = [...fronts].map(([p, tris]) => ({ p: +p, reg: joined(M3, T, tris) })).filter(v => v.reg.area() > 1);
+    const lay = odd => { const R = rng(hash('steps' + id + seed)); return levels.flatMap(({ z, reg }, i) => {
+      const k = i + odd;
       const b = reg.bounds(), lo = b.min[1 - c], w = b.max[1 - c] - lo, n = Math.round(w / LEN); if (n < 2) return [];
       const j = () => JIT * (2 * R() - 1), f = Array.from({ length: n }, () => .75 + .5 * R()); f[0] = k % 2 ? .72 : 1.3; f[n - 1] = n % 2 ? f[0] : k % 2 ? 1.3 : .72; const sum = f.reduce((x, y) => x + y); let u = lo;
       const at = f.slice(0, -1).map(v => { u += v / sum * w; return [u + j(), u, u + j()]; });      // where a joint is at the back of the step, at its edge, and at the bottom of its front
       return [{ z, at, polys: reg.toPolygons(), run: s > 0 ? [b.min[c], b.max[c]] : [b.max[c], b.min[c]], fronts: front.filter(v => { const q = v.reg.bounds(); return Math.abs(q.max[1] - z) < .05 && q.max[1] - q.min[1] < 5; }).map(v => ({ p: v.p, z0: v.reg.bounds().min[1], polys: v.reg.toPolygons() })) }];
-    });
+    }); };
+    let list = lay(0); const edge = a.down && levels.length && riser(a, c, s, levels[0]);
+    if (edge) { const near = q => q[0]?.z === levels[0].z ? Math.min(...q[0].at.flatMap(v => edge.at.map(w => Math.abs(v[1] - w[1])))) : 9; if (near(list) < 1.2) { const other = lay(1); if (near(other) > near(list)) list = other; } list.unshift(edge); }
     const l = list[0], land = levels[0]; if (a.way && l && l.z === land.z) { const b = land.reg.bounds(), back = s > 0 ? b.min[c] : b.max[c]; edges.push({ z: l.z, meet: (ax, f, p) => ax === c && f === -s && Math.abs(p - back) < .1 ? [{ lo: b.min[1 - c], hi: b.max[1 - c], at: l.at.map(v => v[0]) }] : [] }); }
     if (list.length) out.push({ type: 'steps', part: a.h.p.id, feat: id, c, s, polys: [], levels: list });
   }
@@ -292,8 +312,8 @@ function carveSteps(M3, T, tag, { c, s, levels }) {
   /** a joint from (u0, v0) to (u1, v1) on a face, narrower at the bottom */
   const joint = (u0, v0, u1, v1) => T(Manifold.hull([[u0, v0], [u1, v1]].flatMap(([u, v]) => [-1, 1].flatMap(k => [[u + k * GB / 2, v, -D - .1], [u + k * GT / 2, v, 0], [u + k * GT / 2, v, .3]]))));
   for (const { z, at, polys, run, fronts } of levels) {
-    const flat = T(Manifold.union(at.map(([back, edge]) => joint(back, run[0], edge, run[1])))), m = c ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] : [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    out.push(T(T(T(flat.transform(m)).intersect(slab(polys))).translate([0, 0, z])));
+    const m = c ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] : [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    if (polys.length) out.push(T(T(T(T(Manifold.union(at.map(([back, edge]) => joint(back, run[0], edge, run[1])))).transform(m)).intersect(slab(polys))).translate([0, 0, z])));
     for (const { p, z0, polys: face } of fronts) { const m = new Array(16).fill(0); m[1 - c] = 1; m[6] = 1; m[8 + c] = s; m[12 + c] = p; m[15] = 1; out.push(T(T(T(Manifold.union(at.map(([, edge, foot]) => joint(edge, z, foot, z0)))).intersect(slab(face))).transform(m))); }
   }
   return T(tag(T(Manifold.union(out)), 'joint').translate([0, 0, 0]));
