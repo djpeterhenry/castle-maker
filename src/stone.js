@@ -93,21 +93,21 @@ export function plan(M3, T, solid, tags, doc, L) {
   return jobs;
 }
 /**
- * Where walls of several parts run on in one plane, the stones have to run on too. Finds those walls: each surface -> { key, reg: the whole wall },
+ * Where walls of several parts, or the slopes under their battlements, run on in one plane, the stones have to run on too. Finds those walls: each surface -> { key, reg: the whole wall },
  * and gives the parts joined that way the same rows (into joint), with a joint at each of their tops, so rows also line up around their corners.
  */
 function sharedWalls(M3, T, flats, L, lines, joint) {
   const lead = new Map(), top = (m, a) => { while (m.has(a)) a = m.get(a); return a; }, link = (m, a, b) => { a = top(m, a); b = top(m, b); if (a !== b) m.set(b, a); }, kin = new Map(), out = new Map(), sets = new Map();
-  const planes = Map.groupBy(flats.filter(p => !p.up), p => [p.ax, p.s, p.c.toFixed(2)].join('|')), grown = p => p.grown ??= T(p.reg.offset(.02, 'Miter'));
+  const planes = Map.groupBy(flats, p => (p.up ? [p.ax, p.s, ...p.n.map(v => r4(v).toFixed(3)), p.d.toFixed(2)] : [p.ax, p.s, p.c.toFixed(2)]).join('|')), grown = p => p.grown ??= T(p.reg.offset(.02, 'Miter'));
   for (const ps of planes.values()) for (let i = 0; i < ps.length; i++) for (let j = 0; j < i; j++) {
     const a = ps[i].reg.bounds(), b = ps[j].reg.bounds(); if ([0, 1].some(k => a.min[k] > b.max[k] + .03 || b.min[k] > a.max[k] + .03)) continue;
     if (T(grown(ps[i]).intersect(grown(ps[j]))).area() > .04) link(lead, ps[i], ps[j]);      // they touch along 1 mm or more
   }
   for (const p of flats) { const a = top(lead, p); if (!sets.has(a)) sets.set(a, []); sets.get(a).push(p); }
   for (const ps of sets.values()) if (ps.length > 1) {
-    const w = { key: ps.map(p => p.key).sort().join('+'), reg: joined(M3, T, ps.flatMap(p => p.tris)) }; for (const p of ps) { out.set(p, w); link(kin, ps[0].part, p.part); }
+    const w = { key: ps.map(p => p.key).sort().join('+'), reg: joined(M3, T, ps.flatMap(p => p.tris)) }; for (const p of ps) { out.set(p, w); if (!p.up) link(kin, ps[0].part, p.part); }
   }
-  const groups = Map.groupBy(new Set([...out.keys()].map(p => p.part)), id => top(kin, id));
+  const groups = Map.groupBy(new Set([...out.keys()].filter(p => !p.up).map(p => p.part)), id => top(kin, id));
   for (const ids of groups.values()) {
     const tops = ids.map(id => L.parts.get(id)).flatMap(i => i.p.kind !== 'tower' ? [] : i.p.bare ? [i.deck] : [...i.p.overhang ? [...L.slope ? [i.zb - Math.min(i.p.overhang, i.zb - i.base - 1)] : [], i.zb] : [], i.zb + PH, i.zb + PH + MH]).sort((a, b) => a - b);
     const hard = tops.filter((z, k) => !tops.slice(0, k).some(v => z - v < .01)), rows = [0]; for (const z of hard) if (z - rows.at(-1) > 1.4) rows.push(z);
