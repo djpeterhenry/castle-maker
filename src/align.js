@@ -1,5 +1,5 @@
 // Symmetry, matching and alignment. All of it edits the parts list; nothing here needs the 3D engine.
-import { P, W, SIDES, clone, layout, hits, grow, topLen } from './layout.js';
+import { P, W, SIDES, clone, layout, hits, grow, topLen, isHole } from './layout.js';
 const r2 = v => Math.round(v * 100) / 100;
 const AX = { x: { lo: 'x0', hi: 'x1', k: 'x', flip: { E: 'W', W: 'E' }, mark: '~' }, y: { lo: 'y0', hi: 'y1', k: 'y', flip: { N: 'S', S: 'N' }, mark: '^' } };
 const along = (axis, side) => (axis === 'x') === (side === 'N' || side === 'S');      // does u run along this axis on that side?
@@ -22,7 +22,7 @@ export function halfOf(doc, o, axis, c, L = layout(doc), tol = 1.6) {
 }
 function flip(o, axis, c, L, hostStays) {
   const a = AX[axis], q = clone(o);
-  if (q.side) { if (along(axis, q.side)) q.u = r2(-q.u); else q.side = a.flip[q.side]; }
+  if (q.side) { if (along(axis, q.side)) { q.u = r2(-q.u); if (q.way) q.way = -q.way; if (q.hinge) q.hinge = -q.hinge; } else q.side = a.flip[q.side]; }
   if (q.hatch && a.flip[q.hatch]) q.hatch = a.flip[q.hatch];
   if (q.host && !hostStays(q.host)) q.host = twin(q.host, axis);
   if (typeof q.base === 'string' && !hostStays(q.base)) q.base = twin(q.base, axis);
@@ -53,7 +53,7 @@ export function symmetrize(doc, axis, c, from = -1, { tidy = false } = {}) {
   const kept = new Set(out.parts.map(p => p.id));
   for (const f of doc.features) {
     let h = half.get(f.host); if (h === undefined) continue;
-    if (h === 0) { h = halfOf(doc, { ...f }, axis, c, L); if (h && along(axis, f.side) && Math.abs(f.u) < (f.kind === 'ladder' ? 3.2 : f.w / 2 + 1)) h = 0; }
+    if (h === 0) { h = halfOf(doc, { ...f }, axis, c, L); if (h && along(axis, f.side) && Math.abs(f.u) < (f.kind === 'ladder' ? 3.2 : (f.kind === 'cannon' ? f.r + 1.3 : f.w / 2) + 1)) h = 0; }
     put(out.features, f, h, q => { if (along(axis, q.side)) q.u = 0; });
   }
   out.features = out.features.filter(f => kept.has(f.host)); for (const p of out.parts) if (typeof p.base === 'string' && !kept.has(p.base)) p.base = 0;
@@ -74,7 +74,7 @@ export function setTop(doc, o, deck) {
   o[k] = Math.min(k === 'height' ? 245 : 240, Math.max(i.base + (k === 'height' ? i.rise + (o.solid ? .5 : 12) : 8), r2(deck)));
   const by = o[k] - was, carry = id => { for (const q of doc.parts) if (q.base === id && q.kind !== 'leanto') { q[key(q)] = r2(q[key(q)] + by); carry(q.id); } }; carry(o.id);
 }
-const SHAPE = { tower: ['nx', 'ny', 'overhang', 'round'], house: ['w', 'd', 'ridge', 'pitch', 'eaves'], yard: ['w', 'd', 'h'], leanto: ['w', 'd'], opening: ['w', 'h', 'arch'] };
+const SHAPE = { tower: ['nx', 'ny', 'overhang', 'round'], house: ['w', 'd', 'ridge', 'pitch', 'eaves'], yard: ['w', 'd', 'h'], leanto: ['w', 'd'], opening: ['w', 'h', 'arch', 'door'], cannon: ['r'], stairs: ['w', 'steep'] };
 /** give the other parts the key part's size, height or windows. Parts stay centered where they are. */
 export function match(doc, key, others, what) {
   for (const o of others) {
@@ -86,14 +86,14 @@ export function match(doc, key, others, what) {
     }
     if (what === 'height') {
       const L = layout(doc), k = L.parts.get(key.id), i = L.parts.get(o.id);
-      if (o.kind === 'opening') { if (key.kind === 'opening') o.z = key.z; } else if (!k || !i) continue;
+      if (isHole(o)) { if (isHole(key)) o.z = key.z; } else if (!k || !i) continue;
       else if (o.kind === 'tower') setTop(doc, o, key.kind === 'tower' ? key.deck : o.deck + k.crown - i.crown);
       else if (o.kind === 'house') o.height = r2(k.crown); else if (o.kind === 'leanto' && key.kind === 'leanto') o.h = key.h;
     }
     if (what === 'openings' && doc.parts.includes(o)) {            // its own deck doors and ladders stay: they depend on the neighbors
-      doc.features = doc.features.filter(f => !(f.host === o.id && f.kind === 'opening' && f.z !== 'deck'));
+      doc.features = doc.features.filter(f => !(f.host === o.id && isHole(f) && f.z !== 'deck'));
       const used = new Set(doc.features.map(f => f.id)); let n = 1;
-      for (const f of doc.features.filter(f => f.host === key.id && f.kind === 'opening' && f.z !== 'deck')) { while (used.has('m' + n)) n++; used.add('m' + n); doc.features.push({ ...clone(f), id: 'm' + n, host: o.id }); }
+      for (const f of doc.features.filter(f => f.host === key.id && isHole(f) && f.z !== 'deck')) { while (used.has('m' + n)) n++; used.add('m' + n); doc.features.push({ ...clone(f), id: 'm' + n, host: o.id }); }
     }
   }
 }
@@ -108,7 +108,7 @@ export function alignTo(doc, key, others, axis, how) {
 /** equal gaps between parts (or openings on one wall); the outermost two stay put */
 export function spread(doc, items, axis) {
   if (items.length < 3) return;
-  if (items[0].kind === 'opening') { const s = [...items].sort((a, b) => a.u - b.u), d = (s.at(-1).u - s[0].u) / (s.length - 1); s.forEach((o, i) => { o.u = r2(s[0].u + d * i); }); return; }
+  if (isHole(items[0])) { const s = [...items].sort((a, b) => a.u - b.u), d = (s.at(-1).u - s[0].u) / (s.length - 1); s.forEach((o, i) => { o.u = r2(s[0].u + d * i); }); return; }
   const L = layout(doc), a = AX[axis], s = items.filter(free).map(o => ({ o, i: L.parts.get(o.id) })).sort((p, q) => mid(p.i, axis) - mid(q.i, axis)), len = q => q.i.body[a.hi] - q.i.body[a.lo];
   if (s.length < 3) return; const gap = (s.at(-1).i.body[a.lo] - s[0].i.body[a.hi] - s.slice(1, -1).reduce((t, q) => t + len(q), 0)) / (s.length - 1);
   let at = s[0].i.body[a.hi]; for (const q of s.slice(1, -1)) { q.o[a.k] = r2(q.o[a.k] + at + gap - q.i.body[a.lo]); at += gap + len(q); }

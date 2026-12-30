@@ -18,14 +18,17 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 - **Variety**: how often unusual features turn up. 0 is plain and regular; above 5, walls differ in height and tower styles mix.
 - **Selecting**: the piece under the pointer lights up with its name. Where pieces overlap, click the same place again for the next one behind.
 - **Add** (top bar): new towers, walls, houses and other pieces. **Castle**: symmetry, style and print scale.
-- **Windows, doors, arrow slits, ladders**: click the wall where you want one, then use Add to wall. A green outline shows where it will land; red means there is no room. Shift-click several parts to add to all of them.
+- **Windows, doors, arrow slits, ladders, stairs, cannons**: click the wall where you want one, then use Add to wall. A green outline shows where it will land; red means there is no room. Shift-click several parts to add to all of them.
 - **Famous castles** get improved now and then. If the one you have open is an older version, the app offers to update it.
+- **Stairs**: solid steps along a wall or straight at it, up to a deck. The battlements open where they arrive. **Stairs down** go through the deck into the room below, with a way out at the foot.
+- **Closed bottom** (Castle menu, Style): a flat floor under everything. Wide rooms get inside walls with doorways, so their ceilings print without support.
+- **Battlements** can be switched off for a tower or block, which makes a plain terrace or ledge.
 - **Test print**: `prints/test-piece-P2S.3mf`, about an hour and a half, has one of each detail worth trying before a big castle. `node prints/test-piece.mjs` rebuilds it.
 - **Under overhangs**: flat, or sloped at 45° so battlements and wide eaves need less support. Each castle keeps its own choice, under Style; generated castles use the one under Generate.
 
 ## How it works
 
-A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) and features (doors, windows, ladders) attached to them. The generator writes that list, the editor changes it, and the solid is rebuilt from it every time with [Manifold](https://github.com/elalish/manifold).
+A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) and features (doors, windows, ladders, stairs, cannons) attached to them. The generator writes that list, the editor changes it, and the solid is rebuilt from it every time with [Manifold](https://github.com/elalish/manifold).
 
 | File | What it does |
 |---|---|

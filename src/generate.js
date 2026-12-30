@@ -1,5 +1,5 @@
 // Random castles in the style of the original, always on the battlement grid.
-import { W, P, PH, FL, LW, SIDES, OPP, topLen, layout, sideOf, sideRect, grow, hits, inside, openingAt, ladderAt } from './layout.js';
+import { W, P, PH, FL, LW, SIDES, OPP, topLen, layout, sideOf, sideRect, grow, hits, inside, openingAt, ladderAt, stairsAt, portOf, isHole, WT } from './layout.js';
 import { rng, hash } from './stone.js';
 import { symmetrize, dropLoose } from './align.js';
 
@@ -94,19 +94,41 @@ export function addOpening(doc, host, side, o, clear = 4) {
 export function addAt(doc, host, side, o, { u = 0, z = null } = {}) {
   const L = layout(doc), i = L.parts.get(host.id), f = sideOf(i.body, side); if (host.kind === 'leanto' && side === OPP[host.side]) return null;
   const near = (a, b) => Math.abs(a - u) - Math.abs(b - u), w = r1(Math.min(o.w, f.len - 5.6)); if (w < 1) return null;
-  const ladders = doc.features.filter(q => q.kind === 'ladder').map(q => ladderAt(L, q) && { a: ladderAt(L, q), u: q.u }).filter(Boolean).map(q => ({ r: sideRect(q.a.f, q.u - LW / 2 - .5, q.u + LW / 2 + .5, -.3, q.a.run + 1.5), z0: q.a.foot, z1: q.a.top }));
+  const wells = doc.features.filter(q => q.kind === 'stairs' && q.down).map(q => stairsAt(L, q)).filter(Boolean), ladders = climbs(doc, L); if ((o.kind === 'cannon' || o.door) && w < o.w) return null;      // these don't get smaller
   const lim = (f.len - w) / 2 - 2.8, us = [u, 0]; for (let k = -Math.floor(lim * 2); k <= lim * 2; k++) us.push(k / 2);
   const line = [...new Set(us.map(v => r1(Math.max(-lim, Math.min(lim, v)))))].sort(near);
-  const clear = (v, z0, z1) => { const r = sideRect(f, v - w / 2 - .5, v + w / 2 + .5, .05, 2); return !busy(L, doc, i, side, v, w, z0, z1) && !ladders.some(q => hits(r, q.r) && q.z0 < z1 && q.z1 > z0) && !L.infos.some(j => j !== i && j.p.kind !== 'yard' && j.base < z1 && j.crown > z0 && hits(r, j.p.kind === 'tower' && z1 > j.zb || j.p.kind === 'house' && z1 > j.eave - 1 ? j.top : j.body)); };
-  const put = (v, zz, h) => { const q = { id: newId(doc), kind: 'opening', host: host.id, side, ...o, w, h, u: v, z: zz }; doc.features.push(q); return q; };
+  const clear = (v, z0, z1) => { const r = sideRect(f, v - w / 2 - .5, v + w / 2 + .5, .05, 2); const back = sideRect(f, v - w / 2 - .5, v + w / 2 + .5, -WT - (o.kind === 'cannon' ? 7 : 3), 0); return !wells.some(q => hits(back, q.solid) && q.foot < z1 && q.top > z0) && !busy(L, doc, i, side, v, w, z0, z1) && !ladders.some(q => hits(r, q.r) && q.z0 < z1 && q.z1 > z0) && !L.infos.some(j => j !== i && j.p.kind !== 'yard' && j.base < z1 && j.crown > z0 && hits(r, j.p.kind === 'tower' && z1 > j.zb || j.p.kind === 'house' && z1 > j.eave - 1 ? j.top : j.body)); };
+  const put = (v, zz, h) => { const q = { id: newId(doc), kind: 'opening', host: host.id, side, ...o, w, h, u: v, z: zz }; if (q.kind === 'cannon') { delete q.w; delete q.h; } doc.features.push(q); return q; };
   if (o.z === 'deck') { for (const v of line) { const a = openingAt(L, { ...o, w, host: host.id, side, u: v }); if (a && clear(v, a.z0, a.z1)) return put(v, 'deck', o.h); } return null; }
-  const top = (i.p.kind === 'tower' ? i.zb - (doc.style.slope ? i.p.overhang : 0) : i.p.kind === 'house' ? i.eave - 1 : i.crown - i.p.d * .64) - i.base, h = r1(Math.min(o.h, top - 4)), most = top - h - 1.5; if (h < 3) return null;
+  const top = (i.p.kind === 'tower' ? i.zb - (doc.style.slope ? i.p.overhang : 0) : i.p.kind === 'house' ? i.eave - 1 : i.crown - i.p.d * .64) - i.base, h = r1(Math.min(o.h, top - 4)), most = top - h - 1.5; if (h < 3 || h < o.h && (o.kind === 'cannon' || o.door)) return null;
   const want = Math.max(0, Math.min(most, z === null ? o.z : z - h / 2)), zs = [want]; if (o.z !== 0) for (let k = 1; k * 2 < top; k++) zs.push(want + k * 2, want - k * 2);
   for (const q of o.z === 0 ? [0] : zs) if (q >= (o.z === 0 ? 0 : Math.min(3, most)) && q <= most + .01) for (const v of line) if (clear(v, i.base + q, i.base + q + h)) return put(v, r1(q), h);
   return null;
 }
+/** the space taken up by ladders and stairs outside the walls */
+export const climbs = (doc, L) => doc.features.flatMap(q => {
+  if (q.kind === 'ladder') { const a = ladderAt(L, q); return a ? [{ id: q.id, r: sideRect(a.f, q.u - LW / 2 - .5, q.u + LW / 2 + .5, -.3, a.run + 1.5), z0: a.foot, z1: a.top }] : []; }
+  if (q.kind === 'stairs' && !q.down) { const a = stairsAt(L, q); return a ? [{ id: q.id, r: grow(a.rect, .3), z0: a.z0, z1: a.top + 9 }] : []; } return [];
+});
+/** stairs up to a tower's deck, or down through it, as near as they fit to at.u on that side. Along the wall when there is room, else straight at it */
+export function addStairs(doc, host, side, o, at = {}) {
+  const L = layout(doc), i = L.parts.get(host.id), f = sideOf(i.top, side), used = climbs(doc, L), u0 = at.u || 0, tries = []; if (host.bare && o.down && i.deck - i.base < 14) return null;
+  const holes = doc.features.filter(isHole).map(q => ({ a: openingAt(L, q), q: portOf(q) })).filter(q => q.a), half = f.len / 2, spots = []; for (let u = 1 - half; u <= half - 1; u += .5) spots.push(r1(u)); spots.push(u0);
+  for (const way of o.down ? [1, -1] : i.top.round ? [0] : [1, -1, 0]) for (const u of spots) {
+    const q = { ...o, way, u }, a = stairsAt(L, { ...q, host: host.id, side }); if (!a) continue;
+    if (o.down) {
+      if (holes.some(h => hits(sideRect(h.a.f, h.a.u0, h.a.u1, -WT - 3, 0), a.solid) && h.a.z0 < a.top && h.a.z1 > a.foot)) continue;
+      if (doc.features.some(h => h.kind === 'stairs' && h.down && h.host === host.id && stairsAt(L, h) && hits(a.rect, stairsAt(L, h).rect))) continue; tries.push([Math.abs(u - u0) + (way < 0 ? .1 : 0), q]); continue;
+    }
+    if (a.gate[0] < W - half || a.gate[1] > half - W || a.top - a.foot < 4) continue; const r = grow(a.rect, .3);
+    if (used.some(h => hits(r, h.r) && h.z0 < a.top && h.z1 > a.z0) || holes.some(h => hits(r, sideRect(h.a.f, h.a.u0, h.a.u1, .1, 4)) && h.a.z0 < a.top + 8 && h.a.z1 > a.z0)) continue;
+    if (L.infos.some(j => j !== i && j.p.kind !== 'yard' && hits(r, j.top) && j.crown > a.z0 + 1 && j.base < a.top + 8 && !(a.foot && Math.abs(j.deck - a.foot) < .01 && inside(a.rect, j.p.bare ? j.top : grow(j.top, -W + .4))))) continue;
+    const beyond = way ? Math.max(0, Math.max(...a.poly.map(p => Math.abs(p[0]))) - half) : 0; tries.push([Math.abs(u - u0) + beyond * 2 + (way ? way < 0 ? .1 : 0 : 9), q]);
+  }
+  if (!tries.length) return null; const s = { id: newId(doc), kind: 'stairs', host: host.id, side, ...tries.reduce((a, b) => b[0] < a[0] ? b : a)[1] }; doc.features.push(s); return s;
+}
 function busy(L, doc, i, side, u, w, z0, z1) {
-  return doc.features.some(q => { if (q.host !== i.p.id || q.side !== side || q.kind !== 'opening') return false; const a = openingAt(L, q); return a && Math.abs(q.u - u) < (q.w + w) / 2 + 3 && a.z0 < z1 + 3 && a.z1 > z0 - 3; });
+  return doc.features.some(q => { if (q.host !== i.p.id || q.side !== side || !isHole(q)) return false; const a = openingAt(L, q); return a && Math.abs(q.u - u) < (portOf(q).w + w) / 2 + 3 && a.z0 < z1 + 3 && a.z1 > z0 - 3; });
 }
 const ladderBox = (a, u) => sideRect(a.f, u - 3.2, u + 3.2, -.3, a.run + 2.5);
 
@@ -130,6 +152,7 @@ export function addLadder(doc, tower, R, { ground = false, sides = SIDES } = {})
 }
 export const GATE = { name: 'Gate', z: 0, w: 8.5, h: 16.8, arch: true }, DOOR = { name: 'Door', z: 0, w: 6.2, h: 9, arch: false }, DECKDOOR = { name: 'Deck door', z: 'deck', w: 7, h: 9.6, arch: false };
 export const WINDOW = { name: 'Window', z: 20, w: 5, h: 5.6, arch: false }, SLIT = { name: 'Arrow slit', z: 14, w: 1.6, h: 6.4, arch: false };
+export const CANNON = { kind: 'cannon', name: 'Cannon', z: 9, r: 1.8, w: 6.2, h: 6.2 }, STAIRS = { name: 'Stairs', w: 7, steep: 1 }, WELL = { name: 'Stairs down', w: 7, steep: 1, down: true };
 
 function dressHouse(doc, h, host, side, R) {
   const L = layout(doc), i = L.parts.get(h.id), up = i.floor ?? i.base, z = r1(up - i.base + 5.2);
@@ -392,18 +415,19 @@ function tidyMirror(doc) {
   const left = new Set(m.parts.map(p => p.id)); m.parts = m.parts.filter(p => !p.host || left.has(p.host)); m.features = m.features.filter(f => m.parts.some(p => p.id === f.host)); return m;
 }
 
-const KINDS = { gate: GATE, door: DOOR, deckdoor: DECKDOOR, window: WINDOW, slit: SLIT };
+export const ONTOWERS = ['ladder', 'stairs', 'down'];              // these go up to a deck
+const KINDS = { gate: GATE, door: DOOR, deckdoor: DECKDOOR, window: WINDOW, slit: SLIT, cannon: CANNON };
 /** the sides of a part that something can go on; side = 'all' or one of them */
 export const wallsOf = (p, side) => SIDES.filter(s => (side === 'all' || s === side) && !(p.kind === 'leanto' && s === OPP[p.side]));
 /**
- * Put a window, slit, door, gate, deck door or ladder on the chosen side of each part, as near as it fits to at = {side, u, z}.
+ * Put a window, slit, door, gate, deck door, cannon, ladder or stairs on the chosen side of each part, as near as it fits to at = {side, u, z}.
  * Returns one {p, side, o} per wall; o is null where there is no room, and size says what was tried. The same castle always gives the same places, so on a copy it is a preview.
  */
 export function addHere(doc, parts, what, at) {
   const K = KINDS[what], R = rng(1), out = [];
   for (const p of parts) for (const side of wallsOf(p, at.side)) {
-    if (what === 'ladder' && p.kind !== 'tower') continue;
-    const o = K ? addAt(doc, p, side, { ...K }, at) : addLadder(doc, p, R, { sides: [side] }) || addLadder(doc, p, R, { ground: true, sides: [side] }); out.push({ p, side, o: o || null, size: K || { w: 5.2, h: null, z: 0 } });
+    if (ONTOWERS.includes(what) && p.kind !== 'tower') continue;
+    const o = what === 'stairs' || what === 'down' ? addStairs(doc, p, side, { ...what === 'down' ? WELL : STAIRS }, at) : K ? addAt(doc, p, side, { ...K }, at) : addLadder(doc, p, R, { sides: [side] }) || addLadder(doc, p, R, { ground: true, sides: [side] }); out.push({ p, side, o: o || null, size: K || { w: 5.2, h: null, z: 0 } });
   }
   return out;
 }

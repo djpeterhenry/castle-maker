@@ -4,7 +4,7 @@
 // It happens in two steps, so walls can be carved side by side and kept when they have not changed:
 //   plan()     looks at the plain castle and lists the surfaces to carve, each as plain data with a key that says what it looks like
 //   carveJob() turns one of those into the grooves to cut away, using nothing but that data
-import { W, PH, MH, FL, LW, circle, sideOf, openingAt, ladderAt } from './layout.js';
+import { W, PH, MH, FL, LW, circle, sideOf, openingAt, ladderAt, portOf, isHole } from './layout.js';
 const D = .5, GT = .72, GB = .34;             // joint depth, width at the face, width at the bottom
 const JIT = .13, LEN = 4.3, ROW = 2.87;       // corner wobble, typical stone length, row height
 // The underside of a stone hangs over the joint below it. Slicers prop up anything flatter than about 20 degrees, so it has to rise
@@ -34,7 +34,7 @@ export function plan(M3, T, solid, tags, doc, L) {
   // every flat, upright wall face of the finished castle, grouped by plane and part
   const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map(), bent = curved(g, tags, L);
   for (let r = 0; r < g.runOriginalID.length; r++) {
-    const t = tags.get(g.runOriginalID[r]); if (!t || t.mat !== 'wall' && t.mat !== 'slope') continue;
+    const t = tags.get(g.runOriginalID[r]); if (!t || !['wall', 'slope', 'step'].includes(t.mat)) continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
       const q = [0, 1, 2].map(k => { const v = g.triVerts[i + k] * np; return [V[v], V[v + 1], V[v + 2]]; });
       if (bent.has(i)) continue;
@@ -46,8 +46,8 @@ export function plan(M3, T, solid, tags, doc, L) {
       }
       for (const ax of [0, 1]) if (Math.abs(q[0][ax] - q[1][ax]) < 1e-3 && Math.abs(q[0][ax] - q[2][ax]) < 1e-3) {
         const [a, b, c] = q.map(v => [v[1 - ax], v[2]]), cr = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]); if (Math.abs(cr) < 1e-6) break;
-        const s = (cr > 0) === (ax === 0) ? 1 : -1, key = [t.part, ax, s, q[0][ax].toFixed(2)].join('|');
-        if (!planes.has(key)) planes.set(key, { part: t.part, ax, s, c: q[0][ax], tris: [] });
+        const s = (cr > 0) === (ax === 0) ? 1 : -1, key = [t.part, ax, s, q[0][ax].toFixed(2), ...t.feat ? [t.feat] : []].join('|'); if (t.riser?.[0] === ax && t.riser[1] === s) break;      // the sides of stairs are stone, the steps stay smooth
+        if (!planes.has(key)) planes.set(key, { part: t.part, feat: t.feat, ax, s, c: q[0][ax], tris: [] });
         planes.get(key).tris.push(cr > 0 ? [a, b, c] : [a, c, b]); break;
       }
     }
@@ -58,12 +58,12 @@ export function plan(M3, T, solid, tags, doc, L) {
   const rowsOf = i => {
     const fit = (a, b, n) => Array.from({ length: n + 1 }, (_, k) => a + (b - a) * k / n);
     const upto = z => { const r = lines.filter(v => v > i.base + 1.4 && v < z - 1.4); return [i.base, ...r, z]; };
-    return i.p.kind === 'tower' ? [...upto(L.slope && i.p.overhang ? i.zb - Math.min(i.p.overhang, i.zb - i.base - 1) : i.zb), ...L.slope && i.p.overhang ? [i.zb] : [], ...fit(i.zb, i.zb + PH, 3).slice(1), i.zb + PH + MH] : upto(i.crown + 2);
+    return i.p.bare ? upto(i.deck) : i.p.kind === 'tower' ? [...upto(L.slope && i.p.overhang ? i.zb - Math.min(i.p.overhang, i.zb - i.base - 1) : i.zb), ...L.slope && i.p.overhang ? [i.zb] : [], ...fit(i.zb, i.zb + PH, 3).slice(1), i.zb + PH + MH] : upto(i.crown + 2);
   };
   // frames around doors and windows
   const special = [], put = (ax, s, c, poly) => special.push({ ax, s, c, poly });
-  for (const o of doc.features) {
-    if (o.kind === 'opening') {
+  for (let o of doc.features) {
+    if (o.kind === 'stairs') continue; if (isHole(o)) { o = portOf(o);
       const a = openingAt(L, o); if (!a) continue; const { f, z0, z1 } = a, m = f.mid + o.u, r = o.w / 2, add = p => put(f.ax, f.s, f.c, p);
       if (o.arch) {
         const n = Math.max(5, Math.round(r * 2.1)), sp = Math.max(z0 + .5, z1 - r), k = (z1 - sp) / r, ro = r + Math.min(2.6, 1.2 + r * .35), at = (R, q) => [m + R * Math.cos(q), sp + R * k * Math.sin(q)];
@@ -78,7 +78,7 @@ export function plan(M3, T, solid, tags, doc, L) {
     if (pl.up) pl.tris = pl.raw.map(q => ccw(q.map(v => [v[1 - pl.ax], dot(v, pl.up)])));
     const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue; const bb = reg.bounds(), lo = bb.min[1], hi = bb.max[1];
     const sp = pl.up ? [] : special.filter(q => q.ax === pl.ax && q.s === pl.s && Math.abs(q.c - pl.c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly);
-    const { part, ax, s, c, n, up, d } = pl; jobs.push({ type: 'flat', part, seed: hash(key + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), rows: up ? null : rowsOf(L.parts.get(part)).filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1), frames: sp });
+    const { part, feat, ax, s, c, n, up, d } = pl; jobs.push({ type: 'flat', part, ...feat && { feat }, seed: hash(key + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), rows: up ? null : rowsOf(L.parts.get(part)).filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1), frames: sp });
   }
   if (doc.style.shingles !== false) jobs.push(...planRoofs(M3, T, g, tags, L, seed, bent));
   jobs.push(...planRound(M3, T, bent, doc, L, rowsOf, special, seed));
@@ -99,12 +99,12 @@ export function carveJob(M3, job) {
   const bin = [], T = m => (bin.push(m), m), mats = new Map(), tag = (m, mat) => { const o = T(m.asOriginal()); mats.set(o.originalID(), mat); return o; };
   try {
     const m = { flat: carveFlat, roof: carveRoof, round: carveRound }[job.type](M3, T, tag, job); if (!m || m.isEmpty()) return null; const g = m.getMesh(), copy = a => a.slice();
-    return { pos: copy(g.vertProperties), tri: copy(g.triVerts), from: copy(g.mergeFromVert), to: copy(g.mergeToVert), runs: copy(g.runIndex), mats: [...g.runOriginalID].map(id => mats.get(id)), part: job.part };
+    return { pos: copy(g.vertProperties), tri: copy(g.triVerts), from: copy(g.mergeFromVert), to: copy(g.mergeToVert), runs: copy(g.runIndex), mats: [...g.runOriginalID].map(id => mats.get(id)), part: job.part, feat: job.feat };
   } finally { for (const b of bin) b.delete(); }
 }
 /** the grooves of one surface, back in the engine */
 export function grooves(M3, T, tags, d) {
-  const first = M3.Manifold.reserveIDs(d.mats.length); d.mats.forEach((mat, k) => tags.set(first + k, { part: d.part, mat }));
+  const first = M3.Manifold.reserveIDs(d.mats.length); d.mats.forEach((mat, k) => tags.set(first + k, { part: d.part, mat, ...d.feat && { feat: d.feat } }));
   return T(new M3.Manifold(new M3.Mesh({ numProp: 3, vertProperties: d.pos, triVerts: d.tri, mergeFromVert: d.from, mergeToVert: d.to, runIndex: d.runs, runOriginalID: Uint32Array.from(d.mats, (_, k) => first + k) })));
 }
 
@@ -229,8 +229,8 @@ function planRound(M3, T, bent, doc, L, rowsOf, special, seed) {
   const out = [];
   for (const gr of bent.groups.values()) {
     if (gr.mat === 'roof' && doc.style.shingles === false || gr.hi - gr.lo < .5) continue; const { part, mat, s, c, N, R0, slope, nz, nh, lo, hi } = gr, info = L.parts.get(part), frames = [];
-    if (mat === 'wall' && s > 0) for (const o of doc.features) {   // a frame around each opening
-      if (o.kind !== 'opening' || o.host !== part) continue; const a = openingAt(L, o); if (!a || a.z1 < lo || a.z0 > hi) continue; const f = a.f, R = gr.R(a.z0); if (Math.abs(f.R - R) > .1) continue;
+    if (mat === 'wall' && s > 0) for (let o of doc.features) {   // a frame around each opening
+      if (!isHole(o) || o.host !== part) continue; o = portOf(o); const a = openingAt(L, o); if (!a || a.z1 < lo || a.z0 > hi) continue; const f = a.f, R = gr.R(a.z0); if (Math.abs(f.R - R) > .1) continue;
       const mine = special.filter(q => q.ax === f.ax && q.s === f.s && q.c === f.c && q.poly.every(v => Math.abs(v[0] - f.mid - o.u) < o.w / 2 + 3.5 && v[1] > a.z0 - 3 && v[1] < a.z1 + 4)); if (mine.length) frames.push({ side: o.side, R, mid: f.mid, list: mine.map(q => q.poly) });
     }
     const facets = [...gr.facets].sort((a, b) => a[0] - b[0]).map(([, f]) => ({ n: f.n, up: f.up, u: f.u, d: f.d, polys: joined(M3, T, f.tris).toPolygons() }));

@@ -11,6 +11,10 @@
 //           leanto {host,side,u,w,d,h}                           low sloped roof against another part
 // features: opening {host,side,u,z,w,h,arch}                     z above the host's base, or 'deck'
 //           ladder  {host,side,u}                                from the deck (or ground) below up to a tower's deck
+//           stairs  {host,side,u,w,way,steep,down}               solid steps to a tower's deck. way = 1|-1: climbing along the wall toward +u or -u, 0: straight at it.
+//                                                                u = middle of the gap in the battlements; down = inside instead, from the deck to the room below (u = middle of the flight)
+//           cannon  {host,side,u,z,r}                            a window with a cannon in it; r = barrel radius
+// a tower with bare = true has no battlements, for terraces and ledges. style.bottom closes the castle underneath.
 // u is the distance from the middle of that side, along +x or +y.
 
 export const W = 3.2, P = 6;                  // battlement block, spacing (so every gap is 2.8)
@@ -19,6 +23,12 @@ export const WT = 2.6, PT = 3, F = 2.6;       // wall, corner post, thickness fr
 export const RO = 2, RE = .8, RT = 2;         // roof: eave overhang, gable overhang, thickness
 export const LS = .64, LO = 3.2;              // lean-to: slope, eave overhang
 export const LW = 5.2, LRUN = .322;           // ladder: width, run per mm of rise
+export const BOT = 3, SPAN = 19;              // thickness of a closed bottom; widest ceiling (real mm) that prints well without support
+export const STEP = 2.7, LAND = 6, FOOT = 5, SIDEW = 1.6;     // stairs: height of a step, landing at the top, room at the foot of inside ones, wall beside them
+/** is this feature a hole in a wall? */
+export const isHole = o => o.kind === 'opening' || o.kind === 'cannon';
+/** the window a cannon stands in */
+export const portOf = o => o.kind === 'cannon' ? { ...o, w: 2 * o.r + 2.6, h: 2 * o.r + 2.6, arch: false } : o;
 export const SIDES = ['N', 'E', 'S', 'W'];
 export const OPP = { N: 'S', S: 'N', E: 'W', W: 'E' };
 export const topLen = n => (n - 1) * P + W;
@@ -62,7 +72,7 @@ export function layout(doc) {
     if (p.kind === 'tower') {
       const tw = topLen(p.nx), td = p.round ? tw : topLen(p.ny), o = p.overhang;
       const body = { x0: p.x, x1: p.x + tw - 2 * o, y0: p.y, y1: p.y + td - 2 * o }; if (p.round) body.round = SEG(tw);
-      parts.set(p.id, { p, body, top: grow(body, o), base: baseOf(p), deck: p.deck, zb: p.deck - FL, z1: p.deck, crown: p.deck - FL + PH + MH });
+      parts.set(p.id, { p, body, top: grow(body, o), base: baseOf(p), deck: p.deck, zb: p.deck - FL, z1: p.deck, crown: p.bare ? p.deck : p.deck - FL + PH + MH });
     } else if (p.kind === 'house') {
       const body = { x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + (p.ridge === 'cone' ? p.w : p.d) }; if (p.ridge === 'cone') body.round = SEG(p.w + 4);
       const half = halfOf(p), ro = p.eaves ?? RO, pitch = p.pitch || 1, rise = half * pitch, eave = p.height - rise - ro * pitch;
@@ -85,7 +95,7 @@ export function layout(doc) {
     } else if (typeof i.p.floor === 'number') i.floor = i.base + i.p.floor;
     i.ceil = Math.max((i.floor ?? i.base) + 8, i.z1 - 10.4);
   }
-  return { parts, infos, warnings };
+  return { parts, infos, warnings, bottom: doc.style?.bottom ? BOT : 0, span: SPAN / ((doc.style?.scale || 100) / 100) };
 }
 
 /** Highest open deck under a point, or null */
@@ -97,13 +107,13 @@ export function deckAt(L, x, y, below = 1e9, skip = null) {
 
 /** Where an opening is: wall frame, z0..z1, u range. null when it wants a deck and there is none. */
 export function openingAt(L, o) {
-  const h = L.parts.get(o.host); if (!h) return null;
+  const h = L.parts.get(o.host); if (!h) return null; o = portOf(o);
   const f = sideOf(h.body, o.side); let z0;
   if (o.z === 'deck') {
     const r = sideRect(f, o.u - .1, o.u + .1, W + .3, W + .5);
     z0 = deckAt(L, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, h.crown, h);
     if (z0 === null || z0 < h.base) return null;
-  } else z0 = h.base + o.z;
+  } else z0 = h.base ? h.base + o.z : Math.max(o.z, L.bottom || 0);
   return { h, f, z0, z1: z0 + o.h, u0: o.u - o.w / 2, u1: o.u + o.w / 2 };
 }
 
@@ -114,4 +124,31 @@ export function ladderAt(L, o) {
   const levels = [...new Set(L.infos.filter(j => j !== h && j.p.kind === 'tower' && j.deck < h.deck - 1).map(j => j.deck))].sort((a, b) => b - a);
   const foot = levels.find(z => { const r = sideRect(f, o.u - .1, o.u + .1, run(z) - .7, run(z) - .5); return deckAt(L, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, h.deck - 1, h) === z; }) ?? 0;
   return { h, f, foot, run: run(foot), top: h.deck };
+}
+
+/** steps of equal height from z up to top: n risers of s, each tread t deep */
+const flight = (z, top, steep) => { const n = Math.max(2, Math.round((top - z) / STEP)), s = (top - z) / n; return { n, s, t: s / steep }; };
+/** Where stairs go. rect = their footprint, poly = the outline of their steps: (u,z) along a wall, (n,z) straight at it. null when there is no room for them */
+export function stairsAt(L, o) {
+  const h = L.parts.get(o.host); if (!h || h.p.kind !== 'tower') return null; if (o.down) return wellAt(L, h, o);
+  const f = sideOf(h.top, o.side), w = o.w ?? 7, steep = o.steep ?? 1, way = h.top.round ? 0 : o.way ?? 1, top = h.deck;
+  const shape = z => { const q = flight(z, top, steep), run = (q.n - 1) * q.t, a = o.u - way * LAND / 2, b = a - way * run; return { ...q, run, a, b, rect: way ? sideRect(f, Math.min(b, o.u + way * LAND / 2), Math.max(b, o.u + way * LAND / 2), 0, w) : sideRect(f, o.u - w / 2, o.u + w / 2, 0, run) }; };
+  const mid = r => [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2], levels = [...new Set(L.infos.filter(j => j !== h && j.p.kind === 'tower' && j.deck < top - 1).map(j => j.deck))].sort((a, b) => b - a);
+  const foot = levels.find(z => { const q = shape(z), r = way ? sideRect(f, q.b - way * .6, q.b - way * .6, w / 2, w / 2) : sideRect(f, o.u, o.u, q.run + .6, q.run + .6); return deckAt(L, ...mid(r), top - 1, h) === z; }) ?? 0;
+  const q = shape(foot), on = foot && L.infos.some(j => j !== h && j.p.kind === 'tower' && Math.abs(j.deck - foot) < .01 && inside(q.rect, j.top)), z0 = on ? foot - .3 : 0, poly = [];      // where the deck below ends, they go down to the ground
+  if (way) { const e = o.u + way * LAND / 2; poly.push([e, z0], [e, top]); for (let k = 0; k < q.n; k++) { const x = q.a - way * k * q.t, z = top - k * q.s; if (k) poly.push([x + way * q.t, z]); poly.push([x, z]); } poly.push([q.b, z0]); }
+  else { const back = -h.p.overhang - 1 - sag(f, Math.min(f.R || 1e9, Math.abs(o.u) + w / 2)); poly.push([back, z0], [back, top - q.s]); for (let k = 1; k < q.n; k++) poly.push([k * q.t, top - k * q.s], [k * q.t, k + 1 < q.n ? top - (k + 1) * q.s : z0]); }
+  return { h, f, foot, z0, top, way, w, rect: q.rect, poly, gate: way ? [o.u - LAND / 2, o.u + LAND / 2] : [o.u - w / 2, o.u + w / 2], riser: way ? [1 - f.ax, -way] : [f.ax, f.s] };
+}
+/** stairs inside a tower: a flight along the wall with a wall beside it, an opening in the deck above, and a way out at its foot */
+function wellAt(L, h, o) {
+  if (h.body.round) return null; const f = sideOf(h.body, o.side), w = o.w ?? 7, way = o.way ?? 1, top = h.deck, floor = h.base || L.bottom || 0, across = sideOf(h.body, o.side === 'N' || o.side === 'S' ? 'E' : 'N').len;
+  let n0 = Math.max(WT, W - h.p.overhang), lo = -f.len / 2 + n0, hi = f.len / 2 - n0; const strip = sideRect(f, o.u - 1, o.u + 1, -n0 - w, -n0);
+  for (const j of L.infos) if (j !== h && j.z1 > top + .5 && j.base < top - .5 && j.p.kind !== 'leanto' && hits(strip, j.body)) { const d = f.s > 0 ? f.c - (f.ax ? j.body.y0 : j.body.x0) : (f.ax ? j.body.y1 : j.body.x1) - f.c; n0 = Math.max(n0, d); }      // a taller neighbor's wall is in the way, so go along that
+  if (n0 + w > across - WT) return null; const q = flight(floor, top, o.steep ?? 1); q.t = Math.min(q.t, (hi - lo - FOOT) / (q.n - 1)); if (q.t < q.s / 1.6 || top - floor < 12) return null;
+  const run = (q.n - 1) * q.t, len = run + FOOT, u = Math.max(lo + len / 2, Math.min(hi - len / 2, o.u)), end = u + way * len / 2, start = end - way * run, rect = (a, b, n = w) => sideRect(f, Math.min(a, b), Math.max(a, b), -n0 - n, -n0);      // end = top of the flight, start = its first step
+  const all = rect(end, end - way * len, w + SIDEW); if (L.infos.some(j => j !== h && j.z1 > top + .5 && j.base < top && j.p.kind !== 'leanto' && hits(all, j.body))) return null;
+  const poly = [[end + way * .3, floor - .3], [end + way * .3, top - q.s]]; for (let k = 1; k < q.n; k++) poly.push([end - way * k * q.t, top - k * q.s], [end - way * k * q.t, k + 1 < q.n ? top - (k + 1) * q.s : floor - .3]);
+  const low = Math.min(q.n - 1, Math.max(3, Math.ceil((F + 10) / q.s)));      // the deck stays where there is headroom under it
+  return { h, f, foot: floor, z0: floor, top, way, w, down: true, n0, rect: all, poly, solid: rect(end, start), room: rect(end, end - way * len), hole: rect(end, end - way * low * q.t), wall: sideRect(f, Math.min(start, end + way * .3), Math.max(start, end + way * .3), -n0 - w - SIDEW, -n0 - w) };
 }

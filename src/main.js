@@ -3,8 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import BuildWorker from './worker.js?worker&inline';
 import settings from './p2s/project_settings.json?raw';
 import model from './p2s/3dmodel.model.txt?raw';
-import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt } from './layout.js';
-import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addHere, wallsOf, freeSpans, DECKDOOR } from './generate.js';
+import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt, stairsAt, isHole, portOf } from './layout.js';
+import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addHere, wallsOf, freeSpans, DECKDOOR, ONTOWERS } from './generate.js';
 import { original } from './original.js';
 import { FAMOUS, fresh as freshCopy, newer, keep } from './famous.js';
 import { rng } from './stone.js';
@@ -101,8 +101,8 @@ let vw = 0, vh = 0; function size() { const w = $('view').clientWidth, h = $('vi
 
 const C = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, new THREE.Color(v)]));
 const COLORS = {
-  smooth: C({ wall: '#cf9f66', floor: '#dcb47e', slope: '#cf9f66', roof: '#b98448', wood: '#e0bd8a', inner: '#b58a57', ground: '#c9a272', joint: '#b58a57', stone: '#cf9f66', shingle: '#b98448', gap: '#8f6433' }),
-  stone: C({ wall: '#a6a7a6', floor: '#b0afaa', slope: '#a6a7a6', roof: '#9c5236', wood: '#b9874f', inner: '#8d897f', ground: '#a39a83', joint: '#6f6e6b', stone: '#a6a7a6', shingle: '#9c5236', gap: '#6b3522' }),
+  smooth: C({ wall: '#cf9f66', floor: '#dcb47e', slope: '#cf9f66', roof: '#b98448', wood: '#e0bd8a', stair: '#dcb47e', iron: '#6b5a4a', inner: '#b58a57', ground: '#c9a272', joint: '#b58a57', stone: '#cf9f66', shingle: '#b98448', gap: '#8f6433' }),
+  stone: C({ wall: '#a6a7a6', floor: '#b0afaa', slope: '#a6a7a6', roof: '#9c5236', wood: '#b9874f', stair: '#b0afaa', iron: '#4a4c50', inner: '#8d897f', ground: '#a39a83', joint: '#6f6e6b', stone: '#a6a7a6', shingle: '#9c5236', gap: '#6b3522' }),
 };
 function show({ r, error }, final) {
   if (error) { $('status').replaceChildren(el('span', { className: 'bad', textContent: 'This castle could not be built: ' + error })); return; }
@@ -113,7 +113,7 @@ function show({ r, error }, final) {
   for (let i = 0; i < n; i += 3) {
     for (let k = 0; k < 3; k++) for (let m = 0; m < 3; m++) p[(i + k) * 3 + m] = pos[tri[i + k] * 3 + m];
     const a = i * 3, ux = p[a + 3] - p[a], uy = p[a + 4] - p[a + 1], uz = p[a + 5] - p[a + 2], vx = p[a + 6] - p[a], vy = p[a + 7] - p[a + 1], vz = p[a + 8] - p[a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, mat = tags[face[i / 3]].mat, q = pal[mat === 'wall' && nz > .99 * Math.hypot(nx, ny, nz) ? 'floor' : mat] || pal.wall;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, mat = tags[face[i / 3]].mat, q = pal[(mat === 'wall' || mat === 'step') && nz > .99 * Math.hypot(nx, ny, nz) ? 'floor' : mat] || pal.wall;
     for (let k = 0; k < 3; k++) { c[a + k * 3] = q.r; c[a + k * 3 + 1] = q.g; c[a + k * 3 + 2] = q.b; }
   }
   castle.geometry.setAttribute('position', new THREE.BufferAttribute(p, 3)); castle.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3)); castle.geometry.computeVertexNormals();
@@ -148,7 +148,8 @@ const v3 = (x, y, z) => new THREE.Vector3(x, y, z), alsoMat = new THREE.LineBasi
 for (const m of [alsoMat, lineMat]) { m.faint = m.clone(); m.faint.opacity = .16; m.depthTest = true; }
 const boxOf = (r, z0, z1) => new THREE.Box3(v3(r.x0, r.y0, z0), v3(r.x1, r.y1, z1));
 function featureBox(L, o) {
-  if (o.kind === 'opening') { const a = openingAt(L, o); return a && boxOf(sideRect(a.f, a.u0, a.u1, -.3, .4), a.z0, a.z1); }
+  if (o.kind === 'stairs') { const a = stairsAt(L, o); return a && boxOf(a.rect, a.z0, a.top); }
+  if (isHole(o)) { const a = openingAt(L, o); return a && boxOf(sideRect(a.f, a.u0, a.u1, -.3, .4), a.z0, a.z1); }
   const a = ladderAt(L, o); return a && boxOf(sideRect(a.f, o.u - 2.6, o.u + 2.6, -.5, a.run + 1), a.foot, a.top);
 }
 let what = 'window', ghosts = 0;                                  // what the outline on the wall stands for
@@ -168,16 +169,21 @@ function ladderGhost(a, o) {
   const at = (u, n, z) => { const q = sideRect(a.f, u, u, n, n); return v3(q.x0, q.y0, z); }, side = (u0, u1, mat, n) => strip(1, k => at(k ? u1 : u0, a.run + n, a.foot), k => at(k ? u1 : u0, n, a.top), mat);
   return [side(o.u - 2.6, o.u + 2.6, ghostMat, .3), side(o.u - 1.8, o.u + 1.8, paneMat, .4)];
 }
+/** every step of a flight, drawn as its tread */
+function stairsGhost(a) {
+  const P = a.poly.slice(1, -1), out = []; for (let k = 0; k + 1 < P.length; k++) if (Math.abs(P[k][1] - P[k + 1][1]) < 1e-6) { const [p, q, z] = [P[k][0], P[k + 1][0], P[k][1]], r = a.down ? sideRect(a.f, Math.min(p, q), Math.max(p, q), -a.n0 - a.w, -a.n0) : a.way ? sideRect(a.f, Math.min(p, q), Math.max(p, q), 0, a.w) : sideRect(a.f, ...a.gate, Math.max(0, Math.min(p, q)), Math.max(p, q)); out.push(strip(1, i => v3(i ? r.x1 : r.x0, r.y0, z), i => v3(i ? r.x1 : r.x0, r.y1, z), k % 4 ? paneMat : ghostMat)); }
+  return out;
+}
 /** surface colors: orange = selected, blue = selected with it, yellow = what a click would pick */
 const film = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), FILM = { sel: film('#e0561b', .42), also: film('#2f7fb8', .38), over: film('#ffe14a', .5) };
 let over = null;                                                   // the piece under the pointer
 /** color the surfaces you can see of the selected pieces and the one under the pointer */
 function shade() {
   for (const m of [...tints.children]) { tints.remove(m); m.geometry.dispose(); } const at = castle.geometry.attributes.position; if (!at || !faces) return;
-  const role = id => id === sel ? 'sel' : also.includes(id) ? 'also' : id === over ? 'over' : null, kinds = tags.map(t => t.part && role(t.part)), lists = { sel: [], also: [], over: [] };
+  const role = id => id === sel ? 'sel' : also.includes(id) ? 'also' : id === over ? 'over' : null, kinds = tags.map(t => t.feat && role(t.feat) || t.part && role(t.part)), lists = { sel: [], also: [], over: [] };
   if (kinds.some(Boolean)) for (let i = 0; i < faces.length; i++) { const k = kinds[faces[i]]; if (k) lists[k].push(i); }
   for (const k in lists) if (lists[k].length) { const p = new Float32Array(lists[k].length * 9); lists[k].forEach((i, n) => p.set(at.array.subarray(i * 9, i * 9 + 9), n * 9)); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); const m = new THREE.Mesh(g, FILM[k]); m.renderOrder = 1; tints.add(m); }
-  const o = role(over) === 'over' && find(over), b = o && !isPart(o) && featureBox(layout(doc), o); if (b) { b.expandByScalar(.15); const m = new THREE.Mesh(new THREE.BoxGeometry(...b.getSize(v3()).toArray()), FILM.over); b.getCenter(m.position); m.renderOrder = 1; tints.add(m); }
+  const o = role(over) === 'over' && find(over), b = o && !isPart(o) && o.kind !== 'stairs' && featureBox(layout(doc), o); if (b) { b.expandByScalar(.15); const m = new THREE.Mesh(new THREE.BoxGeometry(...b.getSize(v3()).toArray()), FILM.over); b.getCenter(m.position); m.renderOrder = 1; tints.add(m); }
 }
 /** a box outline: clear where it can be seen, faint where it is hidden inside something */
 function outline(b, mat) {
@@ -199,7 +205,8 @@ function drawSel() {
     for (const { p, side: s, o: q, size } of addHere(tries, hosts(), what, at)) {
       if (!q) gaps.push(s); if (!q && !adding) continue;
       if (q?.kind === 'ladder') { const a = ladderAt(L(), q); for (const m of ladderGhost(a, q)) put(m, 5); ghosts++; continue; }
-      const i = all.parts.get(p.id), a = q && openingAt(L(), q), top = wallTop(i), w = q ? q.w : size.w, h = q ? q.h : Math.min(size.h ?? top - i.base, top - i.base), f = sideOf(i.body, s), e = Math.max(0, f.len / 2 - w / 2), u = q ? q.u : clamp(at.u, -e, e), z0 = a ? a.z0 : i.base + clamp(size.z === 0 ? 0 : at.z === null ? size.z === 'deck' ? 0 : size.z : at.z - h / 2, 0, top - i.base - h);
+      if (q?.kind === 'stairs') { for (const m of stairsGhost(stairsAt(L(), q))) put(m, 5); ghosts++; continue; } if (!q && ONTOWERS.includes(what)) { ghosts++; continue; }
+      const i = all.parts.get(p.id), a = q && openingAt(L(), q), top = wallTop(i), w = q ? portOf(q).w : size.w, h = q ? portOf(q).h : Math.min(size.h ?? top - i.base, top - i.base), f = sideOf(i.body, s), e = Math.max(0, f.len / 2 - w / 2), u = q ? q.u : clamp(at.u, -e, e), z0 = a ? a.z0 : i.base + clamp(size.z === 0 ? 0 : at.z === null ? size.z === 'deck' ? 0 : size.z : at.z - h / 2, 0, top - i.base - h);
       for (const m of openingGhost(f, u, w, z0, z0 + h, q ? q.arch : size.arch, !q)) put(m, 5); ghosts++;
     }
   }
@@ -222,8 +229,8 @@ function scaleHandles() { for (const m of marks.children) if (m.userData.handle)
 const caster = new THREE.Raycaster(); let press = null;
 function aim(e) { const b = canvas.getBoundingClientRect(); caster.setFromCamera({ x: (e.clientX - b.left) / b.width * 2 - 1, y: 1 - (e.clientY - b.top) / b.height * 2 }, cam); return caster.ray; }
 function pick(e) {
-  const ray = aim(e), L = layout(doc); let hit = caster.intersectObject(castle, false)[0], best = hit && { id: tags[faces[hit.faceIndex]]?.part, d: hit.distance, p: hit.point };
-  for (const o of doc.features) { const b = featureBox(L, o), p = b && ray.intersectBox(b, v3()); if (!p) continue; const d = p.distanceTo(ray.origin); if (!best || d < best.d + .6) best = { id: o.id, d, p }; }
+  const ray = aim(e), L = layout(doc); let hit = caster.intersectObject(castle, false)[0], t = hit && tags[faces[hit.faceIndex]], best = hit && { id: find(t?.feat) ? t.feat : t?.part, d: hit.distance, p: hit.point };
+  for (const o of doc.features) { if (o.kind === 'stairs') continue; const b = featureBox(L, o), p = b && ray.intersectBox(b, v3()); if (!p) continue; const d = p.distanceTo(ray.origin); if (!best || d < best.d + .6) best = { id: o.id, d, p }; }
   return best;
 }
 const label = id => { const o = find(id); return !o ? '' : isPart(o) ? o.name || o.kind : `${o.name || o.kind}, ${SIDE_NAMES.find(q => q[0] === o.side)[1].toLowerCase()} side`; };
@@ -314,11 +321,11 @@ function wallAt(ray, ok) {
   return best;
 }
 function slide(o, ray) {
-  const best = wallAt(ray, p => o.kind !== 'ladder' || p.kind === 'tower'); if (!best) return; const { i, side, u, z } = best; o.host = i.p.id; o.side = side;
+  const best = wallAt(ray, p => !['ladder', 'stairs'].includes(o.kind) || p.kind === 'tower'); if (!best) return; const { i, side, u, z } = best; o.host = i.p.id; o.side = side;
   if (o.kind === 'ladder') { const n = side === 'N' || side === 'S' ? i.p.nx : i.p.ny, c = (n - 1) / 2; o.u = r1((clamp(Math.round(u / P + c), 1, n - 2) - c) * P); return; }
-  o.u = Math.abs(u) < 1.2 ? 0 : Math.round(u * 2) / 2; o.z = 'deck'; limit(o); const a = openingAt(layout(doc), o);
-  if (a && Math.abs(a.z0 + o.h / 2 - z) < o.h * .7) return;
-  const v = z - i.base - o.h / 2; o.z = v < 3 ? 0 : r1(Math.round(v * 2) / 2); limit(o);
+  o.u = Math.abs(u) < 1.2 ? 0 : Math.round(u * 2) / 2; if (o.kind === 'stairs') return limit(o); const tall = portOf(o).h; if (o.kind === 'opening') { o.z = 'deck'; limit(o); const a = openingAt(layout(doc), o);
+    if (a && Math.abs(a.z0 + o.h / 2 - z) < o.h * .7) return; }
+  const v = z - i.base - tall / 2; o.z = v < 3 ? 0 : r1(Math.round(v * 2) / 2); limit(o);
 }
 function pull(o, ray) {
   const w = dragging.which, at = dragging.at, s = dragging.start, i = dragging.info, dir = w === 'up' ? v3(0, 0, 1) : w === 'E' ? v3(1, 0, 0) : w === 'W' ? v3(-1, 0, 0) : w === 'N' ? v3(0, 1, 0) : v3(0, -1, 0);
@@ -343,6 +350,8 @@ function limit(o) {
   else if (o.kind === 'house') { o.w = clamp(o.w, 8, 120); o.d = clamp(o.d, 8, 120); o.pitch = o.pitch === undefined ? undefined : clamp(o.pitch, .6, 3); const i = layout(doc).parts.get(o.id); o.height = clamp(o.height, i.base + i.rise + (o.solid ? .5 : 12), 245); o.eaves = o.eaves === undefined ? undefined : clamp(o.eaves, 1, 6); }
   else if (o.kind === 'yard') { o.w = clamp(o.w, 1.6, 246); o.d = clamp(o.d, 1.6, 246); o.h = clamp(o.h, .8, 20); }
   else if (o.kind === 'leanto') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 6, len)); o.u = r1(clamp(o.u, -(len - o.w) / 2, (len - o.w) / 2)); o.d = clamp(o.d, 4, 30); o.h = r1(clamp(o.h, o.d * .64 + 6, h.z1 - h.base - 3)); }
+  else if (o.kind === 'stairs') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.top, o.side).len; o.w = r1(clamp(o.w ?? 7, 4, 30)); o.steep = clamp(o.steep ?? 1, .6, 1.5); const m = Math.max(0, len / 2 - W - (o.down ? 0 : o.way && !h.top.round ? 3 : o.w / 2)); o.u = r1(clamp(o.u, -m, m)); if (o.way === 0 && o.down) o.way = 1; }
+  else if (o.kind === 'cannon') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.r = clamp(o.r, 1.2, Math.max(1.2, Math.min(3.5, (len - 8.2) / 2))); const q = portOf(o), m = Math.max(0, (len - q.w) / 2 - 2.8), top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.u = r1(clamp(o.u, -m, m)); o.z = r1(clamp(o.z, 3, Math.max(3, top - q.h - 1.5))); }
   else if (o.kind === 'opening') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 1, Math.max(1, len - 5.6))); const m = Math.max(0, (len - o.w) / 2 - 2.8); o.u = r1(clamp(o.u, -m, m)); const top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.h = r1(clamp(o.h, 1, top - 2)); if (o.z !== 'deck') o.z = r1(clamp(o.z, 0, Math.max(0, top - o.h - 1.5))); }
 }
 
@@ -352,7 +361,7 @@ const hostFor = ok => { const o = find(sel), h = o && (isPart(o) ? o : find(o.ho
 function beside(w, d) { const L = layout(doc), x = L.infos.length ? Math.max(...L.infos.map(i => i.top.x1)) + 6 : -w / 2, y = L.infos.length ? (Math.min(...L.infos.map(i => i.top.y0)) + Math.max(...L.infos.map(i => i.top.y1)) - d) / 2 : -d / 2; return { x: r1(x), y: r1(y) }; }
 /** the parts that new windows and doors go on, and which wall */
 const hosts = () => [...new Set(chosen().map(o => isPart(o) ? o : find(o.host)))].filter(p => p && p.kind !== 'yard');
-const aimAt = () => { const o = find(sel); if (spot) return spot; if (!o || isPart(o)) return { side: facing()[0], u: 0, z: null }; const a = o.kind === 'opening' && openingAt(layout(doc), o); return { side: o.side, u: o.u, z: a ? r1((a.z0 + a.z1) / 2 - a.h.base) : null }; };
+const aimAt = () => { const o = find(sel); if (spot) return spot; if (!o || isPart(o)) return { side: facing()[0], u: 0, z: null }; const a = isHole(o) && openingAt(layout(doc), o); return { side: o.side, u: o.u, z: a ? r1((a.z0 + a.z1) / 2 - a.h.base) : null }; };
 const sideName = s => SIDE_NAMES.find(q => q[0] === s)?.[1].toLowerCase();
 const noRoom = (k, s) => { const where = s === 'all' ? 'any side' : `the ${sideName(s)} side`; return k === 'deckdoor' ? `There is no deck next to ${where} for a door to open onto. Try another side.` : `There is no room for that on ${where}. Try another side.`; };
 /** the button says which wall is chosen; the menu's outline shows the exact place */
@@ -364,7 +373,7 @@ function addToWalls(k) {
 function wallPanel() {
   const on = hosts(); if (!on.length) return []; const at = aimAt(), turn = s => { spot = { ...at, auto: false, side: s, u: s === at.side ? at.u : 0 }; drawSel(); panels(); };
   return [el('h2', { textContent: on.length > 1 ? `Add to all ${on.length}` : `Add to ${on[0].name || 'this part'}` }), row('Side', seg(at.side, [...SIDE_NAMES.map(([k]) => [k, k]), ['all', 'All']], turn)),
-    el('div', { className: 'grid' }, ...[['window', 'Window'], ['slit', 'Arrow slit'], ['door', 'Door'], ['gate', 'Gate'], ['deckdoor', 'Deck door'], ...(on.some(p => p.kind === 'tower') ? [['ladder', 'Ladder']] : [])].map(([k, t]) => btn(t, () => addToWalls(k), { value: k }))),
+    el('div', { className: 'grid' }, ...[['window', 'Window'], ['slit', 'Arrow slit'], ['door', 'Door'], ['gate', 'Gate'], ['deckdoor', 'Deck door'], ['cannon', 'Cannon'], ...(on.some(p => p.kind === 'tower') ? [['ladder', 'Ladder'], ['stairs', 'Stairs'], ['down', 'Stairs down']] : [])].map(([k, t]) => btn(t, () => addToWalls(k), { value: k }))),
     el('p', { className: 'dim', textContent: 'Click the wall where you want it, then press a button.' })];
 }
 const topOf = () => { const h = hostFor(p => p.kind === 'tower'); return h?.deck; };
@@ -449,16 +458,20 @@ function inspector(o) {
   const hatch = () => choose('Hatch and inside ladder', o.hatch || '', [['', 'None'], ...SIDE_NAMES], v => { o.hatch = v || null; });
   const stands = () => choose('Stands on', o.hang ? 'hang' : String(o.base || ''), [['', 'Ground'], ['hang', 'Nothing, hangs on a wall'], ...doc.parts.filter(p => (p.kind === 'tower' || p.kind === 'house') && !standsOn(p, o.id)).map(p => [p.id, p.name + (p.kind === 'tower' ? ' deck' : ' walls')])], v => { const was = i.base; o.hang = v === 'hang' || undefined; o.base = v === 'hang' ? r1(Math.max(12, was)) : v || 0; const d = layout(doc).parts.get(o.id).base - was; setTop(o, r1((o.kind === 'tower' ? o.deck : o.height) + d)); });
   const bottom = () => o.hang ? [slider('Bottom at', i.base, 6, 140, .5, v => { const by = v - (+o.base || 0); o.base = v; setTop(o, r1((o.kind === 'tower' ? o.deck : o.height) + by)); settle(); refresh(false); })] : [];
-  if (o.kind === 'tower') out.push(choose('Shape', o.round ? 'round' : 'square', [['square', 'Square'], ['round', 'Round']], v => { o.round = v === 'round' || undefined; if (o.round) { o.nx = o.ny = Math.max(4, Math.min(o.nx, o.ny)); o.y = r1(o.y); } limit(o); }), ...(o.round ? [slider('Blocks across', o.nx, 3, 24, 1, set('nx'))] : [slider('Blocks east', o.nx, 3, 24, 1, set('nx')), slider('Blocks north', o.ny, 3, 24, 1, set('ny'))]), slider('Deck height', o.deck, 10, 130, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Overhang', o.overhang, 0, 6, .2, set('overhang')), stands(), ...bottom(), ...(o.round ? [] : [hatch()]));
+  if (o.kind === 'tower') out.push(choose('Shape', o.round ? 'round' : 'square', [['square', 'Square'], ['round', 'Round']], v => { o.round = v === 'round' || undefined; if (o.round) { o.nx = o.ny = Math.max(4, Math.min(o.nx, o.ny)); o.y = r1(o.y); } limit(o); }), ...(o.round ? [slider('Blocks across', o.nx, 3, 24, 1, set('nx'))] : [slider('Blocks east', o.nx, 3, 24, 1, set('nx')), slider('Blocks north', o.ny, 3, 24, 1, set('ny'))]), slider('Deck height', o.deck, 10, 130, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Overhang', o.overhang, 0, 6, .2, set('overhang')), check('Battlements', !o.bare, v => { o.bare = !v || undefined; }), stands(), ...bottom(), ...(o.round ? [] : [hatch()]));
   if (o.kind === 'house') out.push(slider('Width', o.w, 8, 120, .5, set('w')), ...(o.ridge === 'cone' ? [] : [slider('Depth', o.d, 8, 120, .5, set('d'))]), slider('Height', o.height, 20, 140, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Roof steepness', o.pitch ?? 1, .6, 3, .1, v => { const z = layout(doc).parts.get(o.id).z1; o.pitch = v; o.height = r1(z + layout(doc).parts.get(o.id).rise); limit(o); settle(); refresh(false); }), slider('Eaves', o.eaves ?? 2, 1, 6, .5, set('eaves')), choose('Roof', o.ridge, [['x', 'East to west'], ['y', 'North to south'], ['peak', 'Pointed'], ['cone', 'Round, with a cone']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), check('Solid, no room inside', !!o.solid, v => { o.solid = v || undefined; limit(o); }), stands(), ...bottom(), ...(o.ridge === 'cone' ? [] : [hatch()]));
   if (o.kind === 'leanto') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -30, 30, .5, set('u')), slider('Width', o.w, 6, 60, .5, set('w')), slider('Depth', o.d, 4, 24, .2, set('d')), slider('Height', o.h, 10, 60, .5, set('h')));
   if (o.kind === 'yard') out.push(slider('Width', o.w, 2, 240, .5, set('w')), slider('Depth', o.d, 2, 240, .5, set('d')), slider('Thickness', o.h, .8, 20, .2, set('h')), check('Stone sides', !!o.faced, v => { o.faced = v || undefined; }));
   if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), check('Arched', !!o.arch, v => { o.arch = v; })); }
+  if (o.kind === 'cannon') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), slider('Height up', o.z, 3, 100, .5, set('z')), slider('Barrel', o.r, 1.2, 3.5, .1, set('r')));
+  if (o.kind === 'stairs') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), choose('Climbing', String(o.way), ways(o), v => { o.way = +v; limit(o); }), slider('Position', o.u, -60, 60, .5, set('u')), slider('Width', o.w, 4, 30, .5, set('w')), slider('Steepness', o.steep ?? 1, .6, 1.5, .1, set('steep')));
   if (o.kind === 'ladder') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; o.u = 0; }), slider('Position', o.u, -40, 40, .5, v => { const h = find(o.host), n = o.side === 'N' || o.side === 'S' ? h.nx : h.ny, m = (n - 1) / 2 * P - 3; o.u = r1(clamp(v, -m, m)); settle(); refresh(false); }));
   const tied = tiedTo(o); if (tied) out.push(el('p', { className: 'dim', textContent: `Linked: size and height follow ${tied} other part${tied > 1 ? 's' : ''}.` }));
   out.push(el('div', { className: 'row3' }, btn('Duplicate', copy), btn('Delete', remove), ...more()));
   return out;
 }
+/** which way stairs can go: along the wall either way, or straight at it when they are outside */
+const ways = o => { const ns = o.side === 'N' || o.side === 'S'; return [...(find(o.host)?.round ? [] : [['1', ns ? 'Toward the east' : 'Toward the north'], ['-1', ns ? 'Toward the west' : 'Toward the south']]), ...(o.down ? [] : [['0', 'Straight at the wall']])]; };
 const tiedTo = o => o.link ? doc.parts.filter(q => q.link === o.link && q !== o).length : 0;
 /** what the More menu holds for the current selection */
 function moreItems() {
@@ -477,7 +490,7 @@ function mirror(axis) {
 }
 /** tools for several parts at once; everything follows the orange one */
 function groupPanel() {
-  const key = find(sel), all = chosen(), others = all.filter(o => o !== key), parts = all.every(isPart), wins = all.every(o => o.kind === 'opening'), out = [el('p', { className: 'dim', textContent: `Others follow ${key.name || 'the orange one'}. Shift-click another to change which.` })];
+  const key = find(sel), all = chosen(), others = all.filter(o => o !== key), parts = all.every(isPart), wins = all.every(isHole), out = [el('p', { className: 'dim', textContent: `Others follow ${key.name || 'the orange one'}. Shift-click another to change which.` })];
   const act = (t, f, title) => btn(t, () => { f(); for (const o of chosen()) limit(o); commit(); }, { title }), trio = (label, b) => row(label, el('div', { className: 'group seg' }, ...b));
   if (parts) {
     const al = (axis, how) => () => alignTo(doc, key, others, axis, how);
@@ -502,7 +515,7 @@ const UNDER = [[false, 'Flat'], [true, 'Sloped']];
 /** how this castle looks, saved with it. New castles have their own choice under Generate, so opening one castle never changes the next */
 function stylePanel() {
   const any = sticksOut(layout(doc)), on = !!doc.style.slope, pick = seg(any ? on : null, UNDER, k => { doc.style.slope = k; commit(); }); if (!any) for (const b of pick.children) b.disabled = true;
-  return [el('h2', { textContent: 'Style' }), row('Under overhangs', pick),
+  return [el('h2', { textContent: 'Style' }), check('Closed bottom', !!doc.style.bottom, v => { doc.style.bottom = v || undefined; }), row('Under overhangs', pick),
     el('p', { className: 'dim', textContent: !any ? 'Nothing on this castle sticks out far enough to slope.' : on ? 'Sloped overhangs need less support when printing.' : 'Flat overhangs need more support when printing. Sloped ones need less.' }),
     ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : [])];
 }
@@ -512,7 +525,7 @@ function printPanel() {
 }
 function addPanel() {
   return [el('h2', { textContent: 'Add a piece' }), el('div', { className: 'grid' }, ...[['tower', 'Tower'], ['roundtower', 'Round tower'], ['turret', 'Hanging turret'], ['block', 'Block'], ['wall', 'Wall'], ['house', 'House'], ['leanto', 'Lean-to'], ['yard', 'Yard floor']].map(([k, t]) => btn(t, () => add(k)))),
-    el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. To add windows, doors, arrow slits or ladders, click a wall.' })];
+    el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. To add windows, doors, stairs, ladders or cannons, click a wall.' })];
 }
 
 // ---------- menus: one at a time, hanging from the button m-<name> ----------

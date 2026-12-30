@@ -1,12 +1,12 @@
 // Parts list -> one watertight solid, using Manifold (the engine the original Python scripts use)
-import { W, P, PH, MH, FL, WT, PT, F, RO, RE, RT, LS, LO, LW, layout, circle, sag, sideOf, sideRect, grow, overlap, hits, openingAt, ladderAt } from './layout.js';
+import { W, P, PH, MH, FL, WT, PT, F, RO, RE, RT, LS, LO, LW, layout, circle, sag, sideOf, sideRect, grow, overlap, hits, openingAt, ladderAt, stairsAt, portOf, isHole } from './layout.js';
 import { plan, carveJob, grooves } from './stone.js';
 
 export function makeBuilder(M3) {
   const { Manifold, CrossSection } = M3;
   let bin = [], tags = new Map();
   const T = m => (bin.push(m), m);                                 // everything made here is freed after the build
-  const tag = (m, part, mat) => { const o = T(m.asOriginal()); tags.set(o.originalID(), { part, mat }); return o; };
+  const tag = (m, part, mat, more) => { const o = T(m.asOriginal()); tags.set(o.originalID(), { part, mat, ...more }); return o; };      // more: feat = the stairs or cannon it belongs to
   const drum = (r, z0, z1, r0, r1) => { const c = circle(r); return T(T(Manifold.cylinder(z1 - z0, r0, r1, r.round)).translate([c.x, c.y, z0])); };      // r0, r1 = radius at the bottom and top
   const box = (r, z0, z1) => r.round ? drum(r, z0, z1, circle(r).R, circle(r).R) : T(T(Manifold.cube([r.x1 - r.x0, r.y1 - r.y0, z1 - z0])).translate([r.x0, r.y0, z0]));
   const sum = a => a.length === 1 ? a[0] : T(Manifold.union(a));
@@ -82,8 +82,9 @@ export function makeBuilder(M3) {
     return out;
   }
 
-  function parapet(i, L) {
-    const id = i.p.id, t = i.top, zt = i.zb + PH, cuts = [], block = [];
+  function parapet(i, L, gaps = []) {
+    const id = i.p.id, t = i.top, zt = i.zb + PH, cuts = [], block = gaps.map(g => grow(g, .8));      // no slivers of a block beside the gap where stairs arrive
+    for (const g of gaps) cuts.push(box(g, i.deck, zt + MH + 1));
     for (const j of L.infos) {
       if (j === i) continue;
       if (j.z1 > i.deck + 1 && j.base < zt) { cuts.push(box(j.body, i.deck - .5, 1 + Math.max(j.z1, i.crown))); block.push(j.body); }
@@ -112,8 +113,8 @@ export function makeBuilder(M3) {
   }
 
   /** hollow rooms, the hatches between them, and the ladders built onto their walls */
-  function rooms(i, L) {
-    const id = i.p.id, air = [], wood = [], block = [], b = i.body, z0 = i.base ? i.base : -1;
+  function rooms(i, L, doors) {
+    const id = i.p.id, air = [], wood = [], block = [], b = i.body, closed = !i.base && L.bottom, z0 = i.base ? i.base : L.bottom || -1;
     if (i.p.kind === 'yard' || i.p.solid) return { air, wood, block };
     const room = (inset, lo, hi, posts) => {
       const r = grow(b, -inset), w = r.x1 - r.x0, d = r.y1 - r.y0; if (w < 3 || d < 3 || hi - lo < 3) return null;
@@ -122,6 +123,7 @@ export function makeBuilder(M3) {
         const c = []; for (const x of [r.x0 - 1, r.x1 - PT]) for (const y of [r.y0 - 1, r.y1 - PT]) c.push(box({ x0: x, x1: x + PT + 1, y0: y, y1: y + PT + 1 }, -9, hi + 1));
         m = less(m, c);
       }
+      if (closed && lo === z0) { const c = inner(r, lo, hi, L, doors); if (c.length) m = less(m, c); }
       air.push(m); return r;
     };
     const climb = (r, side, to, deep) => {
@@ -129,20 +131,20 @@ export function makeBuilder(M3) {
       const f = sideOf(r, side), depth = sideOf(r, side === 'N' || side === 'S' ? 'E' : 'N').len;
       const w = Math.min(6, f.len - 2 * PT); if (w < 3 || depth < 5) return;
       air.push(box(sideRect(f, -w / 2, w / 2, -Math.min(deep, depth - 1), 0), to - F - 1, to + .5));
-      const h = w / 2 + (w < 6 || f.len < 2 * PT + 6.5 ? .2 : 0), z = i.base, H = to + 1 - z, n = Math.max(2, Math.round(H / 3.3)), s = H / n;
+      const h = w / 2 + (w < 6 || f.len < 2 * PT + 6.5 ? .2 : 0), z = i.base || L.bottom, H = to + 1 - z, n = Math.max(2, Math.round(H / 3.3)), s = H / n;
       wood.push(box(sideRect(f, -h, h, -.8, .3), z, to + 1));
       for (let k = 0; k < n; k++) wood.push(box(sideRect(f, -h, h, -2.2, .3), z + (k + .5) * s - .55, z + (k + .5) * s + .55));
     };
     if (i.p.kind === 'tower') {
       const r = room(WT, z0, i.deck - F, true);
-      if (r) { if (i.p.hatch) climb(r, i.p.hatch, i.deck, 6); if (i.base || Math.min(r.x1 - r.x0, r.y1 - r.y0) < 15) block.push([grow(b, -1.5), z0, i.deck - 1]); }
+      if (r) { if (i.p.hatch) climb(r, i.p.hatch, i.deck, 6); if (i.base || closed || Math.min(r.x1 - r.x0, r.y1 - r.y0) < 15) block.push([grow(b, -1.5), z0, i.deck - 1]); }
     } else if (i.p.kind === 'house') {
       if (i.floor !== null) {
         const r = room(WT, z0, i.floor - F, true), up = room(2.5, i.floor, i.ceil, false);
         if (r && i.p.hatch) climb(r, i.p.hatch, i.floor, 4.4);
-        if (r && i.base) block.push([grow(b, -1.5), z0, i.floor - 1]);
+        if (r && (i.base || closed)) block.push([grow(b, -1.5), z0, i.floor - 1]);
         if (up) block.push([grow(b, -1.5), i.floor + .3, i.ceil + 1]);
-      } else { const r = room(WT, z0, i.ceil, true); if (r && i.base) block.push([grow(b, -1.5), z0, i.ceil + 1]); }
+      } else { const r = room(WT, z0, i.ceil, true); if (r && (i.base || closed)) block.push([grow(b, -1.5), z0, i.ceil + 1]); }
     } else {
       const f = i.f, d = i.p.d - WT, w = i.p.w / 2 - WT, h = i.host, cap = h.p.kind === 'house' ? (h.floor ?? h.ceil + F) - F : h.deck - F;
       const lz = n => Math.min(cap, i.crown - LS * n - 2.2);
@@ -151,8 +153,17 @@ export function makeBuilder(M3) {
     return { air: air.map(a => tag(a, id, 'inner')), wood: wood.map(a => tag(a, id, 'wood')), block };
   }
 
+  /** with a closed bottom nobody can pull supports out of a room, so wide ones get inside walls, each with a doorway, that carry the ceiling */
+  function inner(r, lo, hi, L, doors) {
+    const across = r.x1 - r.x0 < r.y1 - r.y0 ? 'x' : 'y', along = across === 'x' ? 'y' : 'x', a = r[across + '1'] - r[across + '0'], t = 1.6, n = Math.ceil((a + t) / (L.span + t)) - 1; if (n < 1 || hi - lo < 12) return [];
+    const each = (a - n * t) / (n + 1), spare = L.span - each, m = (r[along + '0'] + r[along + '1']) / 2, wall = (k, d) => { const c = r[across + '0'] + (k + 1) * each + k * t + d; return { [across + '0']: c, [across + '1']: c + t, [along + '0']: r[along + '0'] - 1, [along + '1']: r[along + '1'] + 1 }; };
+    const at = k => { for (let d = 0; d <= spare; d += .5) for (const s of [d, -d]) if (!doors.some(q => q.z0 < hi && hits(q.r, wall(k, s)))) return wall(k, s); return wall(k, 0); };      // beside the doors, not in front of them
+    const out = []; for (let k = 0; k < n; k++) { const w = at(k); out.push(less(box(w, lo - 1, hi + 1), [box({ ...w, [across + '0']: w[across + '0'] - 1, [across + '1']: w[across + '1'] + 1, [along + '0']: m - 3.5, [along + '1']: m + 3.5 }, lo - 1, lo + 9), ...doors.filter(q => q.z0 < hi && hits(q.r, w)).map(q => box(q.r, q.z0 - .1, q.z1))])); }
+    return out;
+  }
+
   function opening(o, L) {
-    const a = openingAt(L, o); if (!a) return null;
+    const a = openingAt(L, o); if (!a) return null; o = portOf(o);
     const { f, z0, z1, u0, u1 } = a; let reach = 1.5;
     const r = sideRect(f, u0, u1, 0, 5.4), len = q => f.ax ? (f.s > 0 ? q.y0 - f.c : f.c - q.y1) : (f.s > 0 ? q.x0 - f.c : f.c - q.x1);
     for (const j of L.infos) if (j !== a.h && j !== a.h.host && hits(r, j.body) && j.z1 > z0 + 1 && j.base < z1 - 1) reach = Math.max(reach, len(j.body) + WT + .5);
@@ -175,6 +186,22 @@ export function makeBuilder(M3) {
     };
   }
 
+  /** outside: solid steps, and the gap in the battlements where they arrive. inside: steps, the wall that carries the deck beside them, and the opening above */
+  function stairs(o, a) {
+    const { f, poly, way, w, top } = a, id = a.h.p.id, more = { feat: o.id };
+    if (!a.down) return { solid: tag(way ? punch(f, poly, -a.h.p.overhang - 1, w) : sweep(f, poly, o.u - w / 2, o.u + w / 2), id, 'step', { ...more, riser: a.riser }) };
+    const zc = top - F;
+    return { solid: tag(punch(f, poly, -a.n0 - w - .2, -a.n0 + .3), id, 'stair', more), wall: tag(box(a.wall, a.foot - .3, zc + .5), id, 'stair', more), room: tag(box(a.room, a.foot, zc), id, 'inner'), hole: tag(box(a.hole, zc - .1, top + .5), id, 'inner') };
+  }
+  /** a barrel resting on the sill, on a bracket that grows out of the wall at 45 degrees inside, with a small foot under its muzzle */
+  function cannon(o, L) {
+    const a = openingAt(L, o); if (!a) return null; const { f, z0 } = a, r = o.r, s = sag(f, Math.abs(o.u)), z = z0 + r - .05, id = a.h.p.id, more = { feat: o.id }, room = sideOf(a.h.body, o.side === 'N' || o.side === 'S' ? 'E' : 'N').len / 2;
+    const out = 2.2, len = Math.min(room - 1, WT + 5 + r), along = (R, n0, n1) => { const m = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, z, 1], sg = f.s; m[f.ax ? 0 : 1] = 1; m[6] = 1; m[8 + f.ax] = sg; m[12 + f.ax] = f.c + sg * (n0 - s); m[12 + 1 - f.ax] = f.mid + o.u; return T(T(Manifold.cylinder(n1 - n0, R, R, 40)).transform(m)); };
+    const bore = Math.max(.8, r * .5), h = r * .7, deep = len - .8, wedge = (poly, w) => sweep(f, poly.map(([n, q]) => [n - s, q]), o.u - w, o.u + w);
+    const parts = [along(r, -len, out), wedge([[-WT + .3, z], [-WT + .3, z - r * .5 - deep + WT - .3], [-deep, z - r * .5], [-deep, z]], h), wedge([[-.7, z - r * .5], [-.7, z - r - out - .5], [out - .2, z - r * .8 ], [out - .2, z - r * .5]], h * .8)];
+    return tag(less(sum(parts), [along(bore, out - 2.4, out + 1)]), id, 'iron', more);
+  }
+
   /** Build the castle. Returns plain data (no engine objects), safe to post between threads. */
   function build(doc, { stone = false, keep = false } = {}) { const s = start(doc, stone); return s && finish(s, s.jobs.map(j => carveJob(M3, j)), keep); }
   /** The same in steps: start() makes the plain castle and lists the surfaces to carve, each of which can go to another thread as carveJob(); finish() puts their grooves in. */
@@ -183,15 +210,22 @@ export function makeBuilder(M3) {
     const t0 = Date.now(), L = layout(doc), warnings = []; L.slope = !!doc.style.slope;
     if (!L.infos.length) return null;
     const solids = [], airs = [], wood = [], cuts = [], blockers = [];
+    const flights = doc.features.filter(o => o.kind === 'stairs').map(o => ({ o, a: stairsAt(L, o) })), doors = L.bottom ? doc.features.filter(isHole).map(o => openingAt(L, o)).filter(Boolean).map(a => ({ r: sideRect(a.f, a.u0 - .8, a.u1 + .8, -WT - 4, WT + 4), z0: a.z0, z1: a.z1 })) : [];
     L.infos.forEach((i, n) => {
-      solids.push(...shell(i, L)); if (i.p.kind === 'tower') solids.push(parapet(i, L));
-      const r = rooms(i, L);
+      solids.push(...shell(i, L)); if (i.p.kind === 'tower' && !i.p.bare) solids.push(parapet(i, L, flights.filter(q => q.a && !q.a.down && q.a.h === i).map(({ a }) => sideRect(a.f, ...a.gate, -W - 1 - sag(a.f, Math.max(...a.gate.map(Math.abs))), 1))));
+      const r = rooms(i, L, doors);
       const over = L.infos.filter((j, m) => j !== i && j.p.kind !== 'leanto' && j !== i.host && hits(i.body, j.body) && (j.z1 > i.z1 + .01 || (Math.abs(j.z1 - i.z1) <= .01 && m < n)))
         .map(j => box(j.body, j.base ? j.base - .3 : -5, j.z1));    // a taller part keeps its own walls
       for (const a of r.air) airs.push(less(a, over));
       wood.push(...r.wood); for (const [q, lo, hi] of r.block) blockers.push(box(q, lo, hi));
     });
+    for (const { o, a } of flights) {
+      if (!a) { warnings.push({ id: o.id, text: `${o.name || 'Stairs'}: no room for them there, so they are left out` }); continue; }
+      const c = stairs(o, a); if (!a.down) { solids.push(c.solid); continue; } airs.push(c.room); cuts.push(c.hole); wood.push(c.solid, c.wall);
+    }
     for (const o of doc.features) {
+      if (o.kind === 'stairs') continue;
+      if (o.kind === 'cannon') { const c = cannon(o, L); if (c) { wood.push(c); cuts.push(opening(o, L)); } continue; }
       if (o.kind === 'opening') { const c = opening(o, L); if (c) cuts.push(c); else warnings.push({ id: o.id, text: `${o.name || 'Door'}: there is no deck on that side, so it is left out` }); }
       else { const c = ladder(o, L); if (c) { wood.push(...c.wood); cuts.push(c.cut); } }
     }
@@ -209,7 +243,7 @@ export function makeBuilder(M3) {
     if (ps.length > 1) { const big = ps.filter(p => p.volume() > .5); pieces = big.length; if (big.length < ps.length) m = sum(big); }
     const g = m.getMesh(), bb = m.boundingBox(), nt = g.triVerts.length / 3, face = new Uint16Array(nt), list = [], seen = new Map();
     for (let r = 0; r < g.runOriginalID.length; r++) {
-      const t = tags.get(g.runOriginalID[r]) || { part: null, mat: 'wall' }, k = t.part + '|' + t.mat;
+      const t = tags.get(g.runOriginalID[r]) || { part: null, mat: 'wall' }, k = t.part + '|' + t.mat + '|' + (t.feat || '');
       if (!seen.has(k)) { seen.set(k, list.length); list.push(t); }
       face.fill(seen.get(k), g.runIndex[r] / 3, g.runIndex[r + 1] / 3);
     }
