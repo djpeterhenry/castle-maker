@@ -34,7 +34,7 @@ export function plan(M3, T, solid, tags, doc, L) {
   // every flat, upright wall face of the finished castle, grouped by plane and part
   const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map(), bent = curved(g, tags, L);
   const edges = [];                                               // where the joints of floors reach the edge of a wall: { z, meet(ax, s, c) -> { lo, hi, at } or null }
-  if (doc.style.floors) jobs.push(...planFloors(M3, T, g, tags, L, seed, edges));
+  if (doc.style.floors !== false) jobs.push(...planFloors(M3, T, g, tags, L, seed, edges));
   for (let r = 0; r < g.runOriginalID.length; r++) {
     const t = tags.get(g.runOriginalID[r]); if (!t || !['wall', 'slope', 'step'].includes(t.mat)) continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
@@ -54,7 +54,7 @@ export function plan(M3, T, solid, tags, doc, L) {
       }
     }
   }
-  if (doc.style.steps) jobs.push(...planSteps(M3, T, g, tags, doc, L, seed, edges));
+  if (doc.style.steps !== false) jobs.push(...planSteps(M3, T, g, tags, doc, L, seed, edges));
   // rows line up all around the castle
   const R0 = rng(hash('rows' + seed)), top = Math.max(...L.infos.map(i => i.crown)) + 9, lines = [0];
   while (lines.at(-1) < top) lines.push(lines.at(-1) + ROW * (.82 + .36 * R0()));
@@ -84,7 +84,7 @@ export function plan(M3, T, solid, tags, doc, L) {
     if (pl.up) pl.tris = pl.raw.map(q => ccw(q.map(v => [v[1 - pl.ax], dot(v, pl.up)])));
     const reg = joined(M3, T, pl.tris); if (reg.area() < .5) continue; flats.push(Object.assign(pl, { key, reg, group: null }));
   }
-  const flights = doc.style.steps ? doc.features.flatMap(o => o.kind === 'stairs' && !o.down ? flightOf(L, o) || [] : []) : [], walls = sharedWalls(M3, T, flats, L, lines, joint, flights);
+  const flights = doc.style.steps !== false ? doc.features.flatMap(o => o.kind === 'stairs' && !o.down ? flightOf(L, o) || [] : []) : [], walls = sharedWalls(M3, T, flats, L, lines, joint, flights);
   for (const pl of flats) {
     const { part, feat, ax, s, c, n, up, d, reg } = pl, wall = walls.get(pl), here = up ? [] : flights.filter(q => (wall?.members || [pl]).some(m => meets(q, m))), tops = up ? [] : edges.flatMap(e => e.z > (wall?.reg || reg).bounds().min[1] + 1 ? e.meet(ax, s, c).filter(q => q.hi - q.lo > 1.5).map(q => ({ z: e.z, ...q })) : []), side = here.filter(q => q.c !== ax && (wall?.members || [pl]).some(m => m.feat === q.id)), bb = (wall?.reg || reg).bounds(), lo = bb.min[1], hi = bb.max[1];
     const sp = up ? [] : special.filter(q => q.ax === ax && q.s === s && Math.abs(q.c - c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly), all = up ? null : joint.has(part) ? joint.get(part)(here) : rowsOf(L.parts.get(part)), used = up ? null : all.filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1 && !(joint.has(part) && (z > lo + .01 && z < lo + 1.4 || z < hi - .01 && z > hi - 1.4)));
@@ -287,7 +287,7 @@ function planSteps(M3, T, g, tags, doc, L, seed, edges) {
     }
     if (!tris.length) return null; const reg = T(joined(M3, T, tris).intersect(T(new M3.CrossSection([[[lo, first.z], [hi, first.z], [hi, a.top], [lo, a.top]]])))); if (reg.area() < 1) return null;
     const floor = edges.filter(e => Math.abs(e.z - a.top) < .01).flatMap(e => e.meet(c, s, p)), R = rng(hash('edge' + a.h.p.id + r4(p) + seed)), n = Math.round((hi - lo) / LEN);
-    const at = doc.style.floors ? floor.flatMap(q => q.at).filter(v => v > lo + .6 && v < hi - .6) : Array.from({ length: Math.max(0, n - 1) }, (_, k) => lo + (k + 1 + .3 * (R() - .5)) / n * (hi - lo)); if (!at.length) return null;
+    const at = doc.style.floors !== false ? floor.flatMap(q => q.at).filter(v => v > lo + .6 && v < hi - .6) : Array.from({ length: Math.max(0, n - 1) }, (_, k) => lo + (k + 1 + .3 * (R() - .5)) / n * (hi - lo)); if (!at.length) return null;
     return { z: a.top, at: at.map(v => [v, v, v + JIT * (2 * R() - 1)]), polys: [], run: [p, p], fronts: [{ p, z0: reg.bounds().min[1], polys: reg.toPolygons() }] };
   };
   for (const [id, { a, c, s, treads, fronts }] of flights) {

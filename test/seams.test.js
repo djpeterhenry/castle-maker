@@ -23,7 +23,7 @@ test('the slopes under two overhangs side by side are laid as one, with no stone
 });
 test('with stone stairs, every step is a course of the walls it meets and its end is one block', () => {
   for (const way of [1, -1, 0]) for (const low of [undefined, 12]) for (const seed of [1, 2, 3]) {
-    const parts = [block('a', { nx: 9, ny: 9, deck: 24 }), ...low ? [block('b', { x: 0, y: -24, nx: 9, ny: 5, deck: low, bare: true })] : []], o = { id: 's', kind: 'stairs', host: 'a', side: low ? 'S' : 'N', u: way ? 0 : 5, w: 8, way }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true }, features: [o], parts };
+    const parts = [block('a', { nx: 9, ny: 9, deck: 24 }), ...low ? [block('b', { x: 0, y: -24, nx: 9, ny: 5, deck: low, bare: true })] : []], o = { id: 's', kind: 'stairs', host: 'a', side: low ? 'S' : 'N', u: way ? 0 : 5, w: 8, way }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true, floors: false }, features: [o], parts };
     const r = build(d, { stone: true, keep: true }), a = stairsAt(layout(d), o), what = JSON.stringify({ way, low, seed }), f = a.f, P = a.poly.slice(1, -1); assert.equal(r.pieces, 1, what); assert.equal(openEdges(weld(r.mesh)), 0, what); assert.deepEqual(r.warnings, [], what);
     // just inside the outer side of each step, just under its top, from its front edge to the next step: no joint there, so the block is whole
     for (let k = 2; k + 1 < P.length; k++) if (Math.abs(P[k][1] - P[k + 1][1]) < 1e-6) {
@@ -42,11 +42,11 @@ test('along the edge of a paved ledge or a landing, the joints on top carry on d
       const bar = (d, z) => { const n = off ? off - d - .02 : d; return k ? gaps(m, [.02, Y, .02], [n, 0, z], 1) : gaps(m, [X, .02, .02], [0, n, z], 0); }; same(bar(.7, 19.85), bar(.3, 18.7), `seed ${seed}, ${nx} by ${ny}, ${what}`);
     }
   }
-  for (const seed of [1, 2, 3, 4]) { const q = { id: 's', kind: 'stairs', host: 'a', side: 'S', u: 0, w: 12, way: 1 }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true }, features: [q], parts: [block('a', { nx: 11, deck: 24 })] }, m = build(d, { stone: true, keep: true }).manifold, a = stairsAt(layout(d), q), end = sideOf(a.h.top, 'S').mid + a.gate[1]; same(gaps(m, [.02, 11.9, .02], [end - .8, -11.95, 23.85], 1), gaps(m, [.02, 11.9, .02], [end - .3, -11.95, 22.7], 1), `landing, seed ${seed}`); }
+  for (const seed of [1, 2, 3, 4]) { const q = { id: 's', kind: 'stairs', host: 'a', side: 'S', u: 0, w: 12, way: 1 }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true, floors: false }, features: [q], parts: [block('a', { nx: 11, deck: 24 })] }, m = build(d, { stone: true, keep: true }).manifold, a = stairsAt(layout(d), q), end = sideOf(a.h.top, 'S').mid + a.gate[1]; same(gaps(m, [.02, 11.9, .02], [end - .8, -11.95, 23.85], 1), gaps(m, [.02, 11.9, .02], [end - .3, -11.95, 22.7], 1), `landing, seed ${seed}`); }
 });
 test('stairs down start with a course too: the edge of the deck above the first step, with the joints of its floor', () => {
   let n = 0;
-  for (const floors of [true, undefined]) for (const seed of [1, 2, 3]) for (const side of ['N', 'E', 'S', 'W']) for (const way of [1, -1]) {
+  for (const floors of [true, false]) for (const seed of [1, 2, 3]) for (const side of ['N', 'E', 'S', 'W']) for (const way of [1, -1]) {
     const q = { id: 's', kind: 'stairs', host: 'a', side, u: 0, w: 9, way, down: true }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true, floors }, features: [q], parts: [block('a', { nx: 10, ny: 10, deck: 24 })] }, what = JSON.stringify({ floors, seed, side, way });
     const r = build(d, { stone: true, keep: true }), a = stairsAt(layout(d), q), end = a.poly[0][0] - way * .3; assert.equal(r.pieces, 1, what); assert.equal(openEdges(weld(r.mesh)), 0, what);
     /** middles of the gaps along the edge, `back` behind it and `down` below the deck */

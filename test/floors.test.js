@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { build, M3 } from './engine.js'; import { weld, openEdges } from '../src/solid.js'; import { second } from '../src/second.js'; import { FAMOUS } from '../src/famous.js'; import { generate } from '../src/generate.js'; import { layout, sideRect, stairsAt } from '../src/layout.js';
-const paved = (d, floors = true) => { d = JSON.parse(JSON.stringify(d)); d.style.finish = 'stone'; d.style.floors = floors || undefined; return build(d, { stone: true, keep: true }); };
+const paved = (d, floors = true) => { d = JSON.parse(JSON.stringify(d)); d.style.finish = 'stone'; d.style.floors = floors; return build(d, { stone: true, keep: true }); };
 /** share of a deck, away from its walls, that is still there in a thin layer below the top */
 const left = (r, i, down) => { const t = i.body, z = i.z1 - down, b = new M3.Manifold.cube([t.x1 - t.x0 - 9, t.y1 - t.y0 - 9, .02]).translate([t.x0 + 4.5, t.y0 + 4.5, z]); return r.manifold.intersect(b).volume() / b.volume(); };
 test('paved floors are joints cut into level decks, and nothing changes below the top course', () => {
@@ -18,7 +18,7 @@ test('every kind of castle can have paved floors', () => {
 });
 test('stone stairs have joints across every step, outside and inside, any way they run', () => {
   for (const side of ['N', 'E', 'S', 'W']) for (const o of [{ way: 1 }, { way: -1 }, { way: 0 }, { way: 1, down: true }, { way: -1, down: true }]) {
-    const what = JSON.stringify({ side, ...o }), q = { id: 's', kind: 'stairs', host: 'a', side, u: 0, w: 8, ...o }, d = steps => ({ v: 1, name: 't', style: { seed: 4, finish: 'stone', steps }, features: [q], parts: [{ id: 'a', kind: 'tower', name: 'a', x: 0, y: 0, base: 0, nx: 9, ny: 9, overhang: 0, deck: 24, hatch: null }] });
+    const what = JSON.stringify({ side, ...o }), q = { id: 's', kind: 'stairs', host: 'a', side, u: 0, w: 8, ...o }, d = (steps = false) => ({ v: 1, name: 't', style: { seed: 4, finish: 'stone', steps, floors: false }, features: [q], parts: [{ id: 'a', kind: 'tower', name: 'a', x: 0, y: 0, base: 0, nx: 9, ny: 9, overhang: 0, deck: 24, hatch: null }] });
     const off = build(d(), { stone: true, keep: true }), on = build(d(true), { stone: true, keep: true }), a = stairsAt(layout(d()), q), P = a.poly.slice(1, -1); assert.equal(on.pieces, 1, what); assert.equal(openEdges(weld(on.mesh)), 0, what); assert.deepEqual(on.warnings, [], what);
     let n = 0; for (let k = 0; k + 1 < P.length; k++) if (Math.abs(P[k][1] - P[k + 1][1]) < 1e-6) {      // a thin layer of each step, away from its sides
       const [p, e] = [P[k][0], P[k + 1][0]].sort((x, y) => x - y), n0 = a.down ? -a.n0 : 0, r = a.way ? sideRect(a.f, p + .7, e - .7, a.down ? n0 - 7 : 1, a.down ? n0 - 1 : 7) : sideRect(a.f, -3, 3, p + .7, e - .7), b = new M3.Manifold.cube([r.x1 - r.x0, r.y1 - r.y0, .1]).translate([r.x0, r.y0, P[k][1] - .15]), left = m => m.manifold.intersect(b).volume() / b.volume();
@@ -26,4 +26,8 @@ test('stone stairs have joints across every step, outside and inside, any way th
     }
     assert.ok(n >= 6, `${what}: ${n} steps`);
   }
+});
+test('stone floors and stone stairs are on unless a castle says no', () => {
+  const jobs = style => { const d = second(); d.style = { ...d.style, finish: 'stone', ...style }; const r = build(d, { stone: true, keep: true }); return r.manifold.volume(); }, on = jobs({});
+  assert.equal(on, jobs({ floors: true, steps: true })); for (const s of [{ floors: false }, { steps: false }]) assert.ok(jobs(s) > on + 20, JSON.stringify(s));
 });

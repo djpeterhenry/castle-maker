@@ -28,7 +28,7 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 - **Working doors**: a door that swings or a panel that flips up, under Filled with. They print flat in a second file and snap into the finished castle: the fixed pin goes in first, then the springy one clicks. Sizes come from a tested print and never scale. The castle file gets supports in those doorways, but none in the hinge holes.
 - **Closed bottom** (Castle menu, Style): a flat floor under everything. Wide rooms get inside walls with doorways, so their ceilings print without support.
 - **Scale** (Castle menu, Print): 100% is the size Carl's castles were printed at, with battlement blocks 3.5 mm wide.
-- **Stone floors** (Castle menu, Style, with the Stone finish): paving slabs on decks, ledges and courtyards. **Stone stairs**: steps are made of the same stones as the walls. Both are off unless you turn them on.
+- **Stone floors** (Castle menu, Style, with the Stone finish): paving slabs on decks, ledges and courtyards. **Stone stairs**: steps are made of the same stones as the walls. Both are on unless you turn them off.
 - **Battlements** can be switched off for a tower or block, which makes a plain terrace or ledge.
 - **Test print**: `prints/test-piece-P2S.3mf`, about an hour and a half, has one of each detail worth trying before a big castle. `node prints/test-piece.mjs` rebuilds it.
 - **Door test**: `prints/door-test-P2S.3mf` (about an hour) and `prints/door-test-doors-P2S.3mf` (about 15 minutes) try a working door and a flip-up panel. `node prints/door-test.mjs` rebuilds them.
