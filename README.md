@@ -2,12 +2,14 @@
 
 Generate toy castles, change them by hand, and print them. The style comes from a small wooden castle: square or round towers with overhanging battlements, gabled houses, lean-tos, arched gates and ladders, all hollow and open underneath.
 
-## Run it
+**[Open Castle Maker](https://djpeterhenry.github.io/castle-maker/)** in your browser. There is nothing to install, and your castle stays on your computer.
+
+## Run it yourself
 
     npm install
     npm run dev
 
-`npm run build` makes a single file, `dist/index.html`, that works offline by double-clicking it.
+`npm run build` makes a single file, `dist/index.html`, that works offline by double-clicking it. Every push to `main` publishes that file to the link above.
 
 ## Controls worth knowing
 
