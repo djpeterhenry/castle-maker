@@ -545,8 +545,15 @@ function addPanel() {
     el('p', { className: 'dim', textContent: 'New pieces join the selected part, on the side facing you. A tower can be made round, or wide and low, in its settings. For windows, doors, cannons, stairs and ladders, click a wall.' })];
 }
 
+/** every key and mouse action; keep it in step with the keydown and pointer handlers */
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform), CMD = MAC ? '⌘' : 'Ctrl', KEYS = [
+  ['Keyboard', [[[CMD, 'Z'], 'Undo'], [[MAC ? '⇧' : 'Shift', CMD, 'Z'], 'Redo'], [[CMD, 'D'], 'Duplicate what is selected'], [['Delete'], 'Delete what is selected'], [['←', '→', '↑', '↓'], 'Move it a little: parts along the ground, windows and doors on their wall'], [['Shift', '←'], 'Move it ten times as far'], [['Esc'], 'Close a menu, or select nothing'], [['?'], 'Show or hide this help']]],
+  ['Mouse', [[['Click'], 'Select. Click again for the piece behind'], [['Shift', 'Click'], 'Select several'], [['Drag'], 'Turn the view, or move what is selected'], [[MAC ? 'Option' : 'Alt', 'Drag'], 'Move a part without lining it up'], [['Right-drag'], 'Slide the view'], [['Scroll'], 'Zoom']]]];
+const helpPanel = () => [...KEYS.flatMap(([t, rows]) => [el('h2', { textContent: t }), el('dl', { className: 'keys' }, ...rows.flatMap(([ks, does]) => [el('dt', {}, ...ks.map(k => el('kbd', { textContent: k }))), el('dd', { textContent: does })]))]),
+  el('p', { className: 'dim' }, el('a', { href: 'https://github.com/djpeterhenry/castle-maker#controls-worth-knowing', target: '_blank', rel: 'noopener', textContent: 'More about the controls' }))];
+
 // ---------- menus: one at a time, hanging from the button m-<name> ----------
-const MENUS = { castle: () => [...symPanel(), ...stylePanel(), ...(last?.doors.length ? [ajarRow()] : []), ...printPanel()], add: addPanel, wall: wallPanel, more: moreItems };
+const MENUS = { castle: () => [...symPanel(), ...stylePanel(), ...(last?.doors.length ? [ajarRow()] : []), ...printPanel()], add: addPanel, help: helpPanel, wall: wallPanel, more: moreItems };
 const ONCE = ['add', 'more'];                                      // these close when something is picked; the others stay open
 function toggleMenu(k) { if (menu) { const was = menu; closeMenu(); if (was === k) return; } menu = k; if (k === 'wall') { what = 'opening'; spot ??= { ...aimAt(), auto: true }; drawSel(); } showMenu(true); }
 function closeMenu(back) { const was = menu, b = was && $('m-' + was); menu = null; showMenu(); if (was === 'wall') { if (spot?.auto) spot = null; what = 'opening'; drawSel(); } if (back) b?.focus(); }
@@ -559,11 +566,11 @@ function showMenu(opened) {
   if (!menu) return; m.setAttribute('aria-label', $('m-' + menu).textContent.replace(' ▾', '')); placeMenu(); m.scrollTop = opened ? 0 : top; if (opened) fields().find(f => !f.disabled)?.focus({ focusVisible: false }); else if (at >= 0) fields()[at]?.focus();
 }
 function placeMenu() {
-  const b = menu && $('m-' + menu); if (!b) return; const m = $('menu'), r = b.getBoundingClientRect(), wide = b.closest('#right') ? 228 : 256; m.style.width = wide + 'px'; m.style.maxHeight = 'none';
+  const b = menu && $('m-' + menu); if (!b) return; const m = $('menu'), r = b.getBoundingClientRect(), wide = b.closest('#right') ? 228 : menu === 'help' ? 330 : 256; m.style.width = wide + 'px'; m.style.maxHeight = 'none';
   const h = m.offsetHeight, below = innerHeight - r.bottom - 12, above = r.top - 12, up = h > below && above > below; m.style.maxHeight = (up ? above : below) + 'px';
   m.style.left = Math.max(8, Math.min(wide === 228 ? r.right - wide : r.left, innerWidth - wide - 8)) + 'px'; m.style.top = (up ? r.top - 4 - Math.min(h, above) : r.bottom + 4) + 'px';
 }
-$('m-castle').onclick = () => toggleMenu('castle'); $('m-add').onclick = () => toggleMenu('add');
+$('m-castle').onclick = () => toggleMenu('castle'); $('m-add').onclick = () => toggleMenu('add'); $('m-help').onclick = () => toggleMenu('help'); $('undo').title = `Undo (${CMD}+Z)`; $('redo').title = `Redo (Shift+${CMD}+Z)`;
 $('menu').addEventListener('click', e => { if (ONCE.includes(menu) && e.target.closest('button')) closeMenu(); });
 addEventListener('pointerdown', e => { if (menu && !e.target.closest('#menu, [id^=m-]') && !(menu === 'wall' && e.target === canvas)) closeMenu(); }, true);   // picking another wall keeps the wall menu open
 addEventListener('keydown', e => { if (menu && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(true); } }, true);
@@ -613,7 +620,7 @@ for (const b of $('finish').children) b.onclick = () => { doc.style.finish = b.d
 addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=range]):not([type=checkbox]),select')) return; const m = e.metaKey || e.ctrlKey, o = find(sel);
   if (m && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? step(redo, undo) : step(undo, redo); } else if (m && e.key.toLowerCase() === 'd') { e.preventDefault(); copy(); } else if (m) return;
-  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); } else if (e.key === 'Escape') select(null);
+  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); } else if (e.key === 'Escape') select(null); else if (e.key === '?') { e.preventDefault(); toggleMenu('help'); }
   else if (e.key.startsWith('Arrow') && o && !e.target.matches('input')) { e.preventDefault(); const d = e.shiftKey ? 5 : .5, x = { ArrowLeft: -d, ArrowRight: d }[e.key] || 0, y = { ArrowDown: -d, ArrowUp: d }[e.key] || 0; if ('x' in o) { for (const q of chosen()) if ('x' in q) { q.x = r1(q.x + x); q.y = r1(q.y + y); } } else { o.u = r1(o.u + x); if (typeof o.z === 'number') o.z = r1(o.z + y); limit(o); } commit(); }
 });
 window.castleMaker = { get doc() { return doc; }, get last() { return last; }, get sel() { return sel; }, get also() { return also; }, get stones() { return stones.remembered; }, project: (x, y, z) => { const v = v3(x, y, z).project(cam), b = canvas.getBoundingClientRect(); return [b.left + (v.x + 1) / 2 * b.width, b.top + (1 - v.y) / 2 * b.height]; } };

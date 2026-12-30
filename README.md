@@ -2,7 +2,7 @@
 
 Generate toy castles, change them by hand, and print them. The style comes from a small wooden castle: square or round towers with overhanging battlements, gabled houses, lean-tos, arched gates and ladders, all hollow and open underneath.
 
-**[Open Castle Maker](https://djpeterhenry.github.io/castle-maker/)** in your browser. There is nothing to install, and your castle stays on your computer.
+**[Open Castle Maker](https://djpeterhenry.com/castle-maker/)** in your browser. There is nothing to install, and your castle stays on your computer.
 
 ## Run it yourself
 
@@ -13,6 +13,7 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 
 ## Controls worth knowing
 
+- **Shortcuts**: press `?` or the Help button for every key and mouse action.
 - **Towers and houses**: Auto picks numbers that suit the size. Choose sets the totals to aim for, and the panel says so when they don't all fit.
 - **Famous castles**: the White Tower (Tower of London), Bodiam, Himeji, Dover, Bunratty, Neuschwanstein, Carcassonne, Eltz and Harlech, simplified and ready to edit.
 - **Tower shape**: Square, Mixed or Round for generated castles. Any tower can also be switched in its own panel, and any house can have a steeper roof or a cone.
