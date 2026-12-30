@@ -1,0 +1,68 @@
+{
+ "v": 1,
+ "name": "Door test",
+ "style": {
+  "finish": "stone",
+  "slope": false,
+  "scale": 100,
+  "seed": 7,
+  "bottom": true
+ },
+ "parts": [
+  {
+   "id": "a",
+   "kind": "tower",
+   "name": "Block",
+   "x": 0,
+   "y": 0,
+   "base": 0,
+   "nx": 7,
+   "ny": 4,
+   "overhang": 0,
+   "deck": 23.5,
+   "bare": true,
+   "hatch": null
+  }
+ ],
+ "features": [
+  {
+   "id": "d1",
+   "kind": "opening",
+   "name": "Door",
+   "host": "a",
+   "side": "E",
+   "u": 0,
+   "z": 0,
+   "w": 13.2,
+   "h": 12.4,
+   "arch": false,
+   "door": "swing",
+   "hinge": -1
+  },
+  {
+   "id": "d2",
+   "kind": "opening",
+   "name": "Flip-up panel",
+   "host": "a",
+   "side": "N",
+   "u": 0,
+   "z": 0,
+   "w": 24,
+   "h": 17,
+   "arch": false,
+   "door": "flip"
+  },
+  {
+   "id": "o",
+   "kind": "opening",
+   "name": "Window",
+   "host": "a",
+   "side": "S",
+   "u": 0,
+   "z": 6,
+   "w": 20,
+   "h": 11,
+   "arch": false
+  }
+ ]
+}

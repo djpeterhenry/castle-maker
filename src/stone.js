@@ -65,7 +65,9 @@ export function plan(M3, T, solid, tags, doc, L) {
   for (let o of doc.features) {
     if (o.kind === 'stairs') continue; if (isHole(o)) { o = portOf(o);
       const a = openingAt(L, o); if (!a) continue; const { f, z0, z1 } = a, m = f.mid + o.u, r = o.w / 2, add = p => put(f.ax, f.s, f.c, p);
-      if (o.arch) {
+      if (o.door && !a.h.body.round) {                              // whole stones around the hinge holes
+        const k = L.k; add(rect(m - r - 1.6 * k, m + r + 1.6 * k, z1, z1 + 2.7 * k)); if (o.door === 'swing') add(rect(m - r - 1.2 * k, m + r + 1.2 * k, z0 - 3 * k, z0)); else for (const s of [m - r - 3 * k, m + r]) add(rect(s, s + 3 * k, z1 - 5 * k, z1));
+      } else if (o.arch) {
         const n = Math.max(5, Math.round(r * 2.1)), sp = Math.max(z0 + .5, z1 - r), k = (z1 - sp) / r, ro = r + Math.min(2.6, 1.2 + r * .35), at = (R, q) => [m + R * Math.cos(q), sp + R * k * Math.sin(q)];
         for (let j = 0; j < n; j++) { const p = Math.PI * j / n, q = Math.PI * (j + 1) / n; add([at(r - .5, q), at(r - .5, p), at(ro, p), at(ro, (p + q) / 2), at(ro, q)]); }
       } else { add(rect(m - r - 1.5, m + r + 1.5, z1, z1 + 1.9)); if (z0 > a.h.base + 2 && o.z !== 'deck') add(rect(m - r - 1.1, m + r + 1.1, z0 - 1.5, z0)); }

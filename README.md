@@ -21,9 +21,11 @@ Generate toy castles, change them by hand, and print them. The style comes from 
 - **Windows, doors, arrow slits, ladders, stairs, cannons**: click the wall where you want one, then use Add to wall. A green outline shows where it will land; red means there is no room. Shift-click several parts to add to all of them.
 - **Famous castles** get improved now and then. If the one you have open is an older version, the app offers to update it.
 - **Stairs**: solid steps along a wall or straight at it, up to a deck. The battlements open where they arrive. **Stairs down** go through the deck into the room below, with a way out at the foot.
+- **Working doors**: a door that swings or a panel that flips up, from Add to wall, or switch an existing square opening in its panel. They print flat in a second file and snap into the finished castle: the fixed pin goes in first, then the springy one clicks. Sizes come from a tested print and never scale. The castle file gets supports in those doorways, but none in the hinge holes.
 - **Closed bottom** (Castle menu, Style): a flat floor under everything. Wide rooms get inside walls with doorways, so their ceilings print without support.
 - **Battlements** can be switched off for a tower or block, which makes a plain terrace or ledge.
 - **Test print**: `prints/test-piece-P2S.3mf`, about an hour and a half, has one of each detail worth trying before a big castle. `node prints/test-piece.mjs` rebuilds it.
+- **Door test**: `prints/door-test-P2S.3mf` (about an hour) and `prints/door-test-doors-P2S.3mf` (about 15 minutes) try a working door and a flip-up panel. `node prints/door-test.mjs` rebuilds them.
 - **Under overhangs**: flat, or sloped at 45° so battlements and wide eaves need less support. Each castle keeps its own choice, under Style; generated castles use the one under Generate.
 
 ## How it works
@@ -36,9 +38,10 @@ A castle is a short list of parts (towers, houses, lean-tos, a courtyard floor) 
 | `src/solid.js` | Turns the list into one watertight solid |
 | `src/stone.js` | Carves the walls into stones, sloped overhangs into corbel courses, and roofs into shingles |
 | `src/carvers.js` | Carves several surfaces at once and remembers the ones that have not changed |
+| `src/doors.js` | Working doors: the doors, their frames and hinges |
 | `src/generate.js` | Random castles from a seed, in four layouts: compact, rambling, courtyard and grand |
 | `src/align.js` | Symmetry, matching, lining up, linked parts and drag guides |
-| `src/original.js` | The wooden castle as a parts list |
+| `src/original.js`, `src/second.js` | The two wooden castles as parts lists |
 | `src/famous.js` | Famous castles as parts lists |
 | `src/export.js` | STL, 3MF, and a Bambu Studio project for the P2S with supports, brim and support blockers |
 | `src/main.js` | The editor |

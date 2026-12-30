@@ -6,7 +6,15 @@ import { weld } from './solid.js';
 export function place(res, scale) {
   const k = scale / 100, cx = (res.min[0] + res.max[0]) / 2, cy = (res.min[1] + res.max[1]) / 2, z = res.min[2];
   const f = m => { const pos = new Float32Array(m.pos.length); for (let i = 0; i < pos.length; i += 3) { pos[i] = (m.pos[i] - cx) * k; pos[i + 1] = (m.pos[i + 1] - cy) * k; pos[i + 2] = (m.pos[i + 2] - z) * k; } return weld({ pos, tri: m.tri }); };
-  return { castle: f(res.mesh), blockers: res.blockers.map(f) };
+  return { castle: f(res.mesh), blockers: res.blockers.map(f), props: (res.props || []).map(f) };
+}
+/** all the working doors side by side, flat, ready to print. They are real mm already, so they are never scaled */
+export function layDoors(doors) {
+  const items = doors.map(d => { const lo = [1e9, 1e9], hi = [-1e9, -1e9]; for (let i = 0; i < d.flat.pos.length; i++) if (i % 3 < 2) { lo[i % 3] = Math.min(lo[i % 3], d.flat.pos[i]); hi[i % 3] = Math.max(hi[i % 3], d.flat.pos[i]); } return { ...d.flat, lo, w: hi[0] - lo[0], h: hi[1] - lo[1] }; }).sort((a, b) => b.h - a.h);
+  const wide = Math.max(60, Math.sqrt(items.reduce((s, q) => s + (q.w + 4) * (q.h + 4), 0)) * 1.2), pos = [], tri = []; let x = 0, y = 0, row = 0;
+  for (const q of items) { if (x && x + q.w > wide) { x = 0; y += row + 4; row = 0; } const n = pos.length / 3; for (let i = 0; i < q.pos.length; i += 3) pos.push(q.pos[i] - q.lo[0] + x, q.pos[i + 1] - q.lo[1] + y, q.pos[i + 2]); for (const v of q.tri) tri.push(v + n); x += q.w + 4; row = Math.max(row, q.h); }
+  const mid = k => { let a = 1e9, b = -1e9; for (let i = k; i < pos.length; i += 3) { a = Math.min(a, pos[i]); b = Math.max(b, pos[i]); } return (a + b) / 2; }, cx = mid(0), cy = mid(1); for (let i = 0; i < pos.length; i += 3) { pos[i] -= cx; pos[i + 1] -= cy; }
+  return { castle: weld({ pos: Float32Array.from(pos), tri: Uint32Array.from(tri) }), blockers: [], props: [] };
 }
 export function stl({ pos, tri }) {
   const n = tri.length / 3, b = new ArrayBuffer(84 + n * 50), d = new DataView(b); d.setUint32(80, n, true);
@@ -34,10 +42,10 @@ export const threeMf = mesh => pack({
 });
 
 /** Same layout as castle-ideal-100-P2S.3mf: tree supports and brim on, with blockers in the rooms you can't reach into */
-export function p2s(placed, name, { settings, model }) {
-  const parts = [['Castle', 'normal_part', placed.castle], ...placed.blockers.map((b, i) => [`No supports: room ${i + 1}`, 'support_blocker', b])], id = parts.length + 1;
+export function p2s(placed, name, { settings, model }, flat = false) {
+  const parts = [[flat ? 'Doors' : 'Castle', 'normal_part', placed.castle], ...placed.blockers.map((b, i) => [`No supports: ${i + 1}`, 'support_blocker', b]), ...(placed.props || []).map((b, i) => [`Supports: doorway ${i + 1}`, 'support_enforcer', b])], id = parts.length + 1;
   const uid = (n, tail) => String(10000 + n).padStart(8, '0') + tail;
-  const S = { enable_support: 1, support_type: 'tree(auto)', support_on_build_plate_only: 0, brim_type: 'outer_only', brim_width: 5 }, meta = (k, v) => `<metadata key="${k}" value="${esc(v)}"/>`;
+  const S = flat ? { enable_support: 0, brim_type: 'no_brim' } : { enable_support: 1, support_type: 'tree(auto)', support_on_build_plate_only: 0, brim_type: 'outer_only', brim_width: 5, ...placed.props?.length && { thick_bridges: 1 } }, meta = (k, v) => `<metadata key="${k}" value="${esc(v)}"/>`;
   const comps = parts.map((_, i) => `<component p:path="/3D/Objects/object_1.model" objectid="${i + 1}" p:UUID="${uid(i + 1, '-b206-40ff-9872-83e8017abed1')}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`).join('');
   const main = model.replace(/<components>[\s\S]*<\/components>/, `<components>${comps}</components>`).replace('<object id="9"', `<object id="${id}"`).replace('<item objectid="9"', `<item objectid="${id}"`);
   const objs = parts.map(([, , m], i) => `<object id="${i + 1}" p:UUID="${uid(i + 1, '-81cb-4c03-9d28-80fed5dfa1dc')}" type="model">${meshXml(m)}</object>`).join('\n');

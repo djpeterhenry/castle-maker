@@ -3,16 +3,17 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import BuildWorker from './worker.js?worker&inline';
 import settings from './p2s/project_settings.json?raw';
 import model from './p2s/3dmodel.model.txt?raw';
-import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt, stairsAt, isHole, portOf } from './layout.js';
+import { sticksOut, W, P, PH, SIDES, clone, layout, sideOf, sideRect, grow, hits, topLen, openingAt, ladderAt, stairsAt, isHole, portOf, doorAt, DOORS } from './layout.js';
 import { generate, counts, roomFor, FEWEST, emptyDoc, newId, placeHouse, cornerTower, addOpening, addHere, wallsOf, freeSpans, DECKDOOR, ONTOWERS } from './generate.js';
 import { original } from './original.js';
+import { second } from './second.js';
 import { FAMOUS, fresh as freshCopy, newer, keep } from './famous.js';
 import { rng } from './stone.js';
 import { symmetrize, halfOf, centerLine, twin, mirrorCopy, setTop as raise, match, syncLinks, alignTo, spread, snapTo, free, mid } from './align.js';
 import { carvers } from './carvers.js';
-import { place, stl, threeMf, p2s } from './export.js';
+import { place, stl, threeMf, p2s, layDoors } from './export.js';
 
-const $ = id => document.getElementById(id), r1 = v => Math.round(v * 10) / 10, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const $ = id => document.getElementById(id), r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
 const PLATE = 256, BRIM = 5, G_PER_CM3 = 1.11, HOURS_PER_G = { stone: .12, smooth: .097 };   // from castles sliced for the P2S at 0.12 mm; good to about 20%
 
@@ -92,6 +93,11 @@ const sun = new THREE.DirectionalLight('#fff2dc', 2.6); sun.castShadow = true; s
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.ShadowMaterial({ opacity: .22 })); ground.receiveShadow = true; ground.position.z = -.05; scene.add(ground);
 const plate = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#8d8371', transparent: true, opacity: .35 })); scene.add(plate);
 const castle = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92, flatShading: true })); castle.castShadow = castle.receiveShadow = true; scene.add(castle);
+const doorsMat = new THREE.MeshStandardMaterial({ color: '#8f5a2e', roughness: .85, flatShading: true }), hung = new THREE.Group(); scene.add(hung); let ajar = false;      // the working doors, and whether to show them open
+function showDoors() {
+  for (const m of [...hung.children]) { hung.remove(m); m.geometry.dispose(); }
+  for (const d of last?.doors || []) { const { pos, tri } = ajar ? d.open : d.shut, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(tri, 1)); const m = new THREE.Mesh(g, doorsMat); m.castShadow = m.receiveShadow = true; hung.add(m); } draw();
+}
 const edges = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#4a3216', transparent: true, opacity: .45 })); scene.add(edges);
 const marks = new THREE.Group(), tints = new THREE.Group(); scene.add(tints, marks);
 let tags = [], faces = null, queued = false;
@@ -107,7 +113,7 @@ const COLORS = {
 function show({ r, error }, final) {
   if (error) { $('status').replaceChildren(el('span', { className: 'bad', textContent: 'This castle could not be built: ' + error })); return; }
   castle.geometry.dispose(); edges.geometry.dispose(); castle.geometry = new THREE.BufferGeometry(); edges.geometry = new THREE.BufferGeometry();
-  if (!r) { last = null; $('status').textContent = 'Nothing here yet. Add a part or generate a castle.'; draw(); return; }
+  if (!r) { last = null; showDoors(); $('status').textContent = 'Nothing here yet. Add a part or generate a castle.'; draw(); return; }
   const { pos, tri, face } = r.mesh, n = tri.length, p = new Float32Array(n * 3), c = new Float32Array(n * 3), pal = COLORS[doc.style.finish] || COLORS.smooth;
   tags = r.mesh.tags; faces = face;
   for (let i = 0; i < n; i += 3) {
@@ -124,7 +130,7 @@ function show({ r, error }, final) {
     sun.position.set(mx - R * .9, my - R * 1.5, R * 2.1); sun.target.position.set(mx, my, 0); Object.assign(sun.shadow.camera, { left: -R * 1.3, right: R * 1.3, top: R * 1.3, bottom: -R * 1.3, near: 1, far: R * 6 }); sun.shadow.camera.updateProjectionMatrix();
     const h = PLATE / 2 / (doc.style.scale / 100), l = [[-h, -h], [h, -h], [h, h], [-h, h]]; plate.geometry.setAttribute('position', new THREE.Float32BufferAttribute(l.flatMap((a, i) => [mx + a[0], my + a[1], 0, mx + l[(i + 1) % 4][0], my + l[(i + 1) % 4][1], 0]), 3)); plate.geometry.computeBoundingSphere();
   }
-  last = r; status(r, final); shade(); draw();
+  last = r; status(r, final); showDoors(); shade(); draw();
 }
 function status(r, final) {
   const k = doc.style.scale / 100, d = [0, 1, 2].map(i => (r.max[i] - r.min[i]) * k), bad = [];
@@ -135,7 +141,8 @@ function status(r, final) {
   const ok = !bad.length && final ? '  ·  one watertight piece, fits the P2S' : '', wait = !final && !dragging && doc.style.finish === 'stone' ? '  ·  carving the stones…' : '';
   const g = r.volume / 1000 * k ** 3 * G_PER_CM3, h = g * HOURS_PER_G[doc.style.finish === 'stone' ? 'stone' : 'smooth'];
   const cost = `  ·  roughly ${g < 995 ? Math.round(g) + ' g' : (g / 1000).toFixed(1) + ' kg'}, ${h < 10 ? h.toFixed(1) : Math.round(h)} hours`;
-  $('status').replaceChildren(`${d.map(v => v.toFixed(1)).join(' × ')} mm${ok}${cost}${wait}`, ...bad.map(t => el('div', { className: 'bad', textContent: t })));
+  const n = r.doors.length, doors = n ? `  ·  ${n} working door${n > 1 ? 's' : ''}, printed separately` : '';
+  $('status').replaceChildren(`${d.map(v => v.toFixed(1)).join(' × ')} mm${ok}${cost}${doors}${wait}`, ...bad.map(t => el('div', { className: 'bad', textContent: t })));
 }
 function frame() {
   const L = layout(doc); if (!L.infos.length) return; const b = new THREE.Box3(); for (const i of L.infos) b.expandByPoint(new THREE.Vector3(i.top.x0, i.top.y0, 0)).expandByPoint(new THREE.Vector3(i.top.x1, i.top.y1, i.crown));
@@ -352,7 +359,7 @@ function limit(o) {
   else if (o.kind === 'leanto') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 6, len)); o.u = r1(clamp(o.u, -(len - o.w) / 2, (len - o.w) / 2)); o.d = clamp(o.d, 4, 30); o.h = r1(clamp(o.h, o.d * .64 + 6, h.z1 - h.base - 3)); }
   else if (o.kind === 'stairs') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.top, o.side).len; o.w = r1(clamp(o.w ?? 7, 4, 30)); o.steep = clamp(o.steep ?? 1, .6, 1.5); const m = Math.max(0, len / 2 - W - (o.down ? 0 : o.way && !h.top.round ? 3 : o.w / 2)); o.u = r1(clamp(o.u, -m, m)); if (o.way === 0 && o.down) o.way = 1; }
   else if (o.kind === 'cannon') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.r = clamp(o.r, 1.2, Math.max(1.2, Math.min(3.5, (len - 8.2) / 2))); const q = portOf(o), m = Math.max(0, (len - q.w) / 2 - 2.8), top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.u = r1(clamp(o.u, -m, m)); o.z = r1(clamp(o.z, 3, Math.max(3, top - q.h - 1.5))); }
-  else if (o.kind === 'opening') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; o.w = r1(clamp(o.w, 1, Math.max(1, len - 5.6))); const m = Math.max(0, (len - o.w) / 2 - 2.8); o.u = r1(clamp(o.u, -m, m)); const top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.h = r1(clamp(o.h, 1, top - 2)); if (o.z !== 'deck') o.z = r1(clamp(o.z, 0, Math.max(0, top - o.h - 1.5))); }
+  else if (o.kind === 'opening') { const h = L.parts.get(o.host); if (!h) return; const len = sideOf(h.body, o.side).len; if (o.door) { const D = DOORS[o.door], k = L.k, m = Math.max(0, len / 2 - 3.4 * k); o.arch = false; o.w = r1(clamp(o.w, Math.ceil(D.w[0] * k * 10) / 10, Math.floor(D.w[1] * k * 10) / 10)); o.h = r1(clamp(o.h, Math.ceil(D.h[0] * k * 10) / 10, Math.floor(D.h[1] * k * 10) / 10)); o.u = r1(clamp(o.u, -Math.max(0, m - o.w / 2), Math.max(0, m - o.w / 2))); if (o.z !== 'deck') o.z = r1(clamp(o.z, 0, Math.max(0, (h.p.kind === 'tower' ? h.deck : h.z1 - 1) - h.base - o.h - 3 * k))); return; } o.w = r1(clamp(o.w, 1, Math.max(1, len - 5.6))); const m = Math.max(0, (len - o.w) / 2 - 2.8); o.u = r1(clamp(o.u, -m, m)); const top = (h.p.kind === 'tower' ? h.zb : h.z1) - h.base; o.h = r1(clamp(o.h, 1, top - 2)); if (o.z !== 'deck') o.z = r1(clamp(o.z, 0, Math.max(0, top - o.h - 1.5))); }
 }
 
 // ---------- adding, copying, removing ----------
@@ -373,7 +380,7 @@ function addToWalls(k) {
 function wallPanel() {
   const on = hosts(); if (!on.length) return []; const at = aimAt(), turn = s => { spot = { ...at, auto: false, side: s, u: s === at.side ? at.u : 0 }; drawSel(); panels(); };
   return [el('h2', { textContent: on.length > 1 ? `Add to all ${on.length}` : `Add to ${on[0].name || 'this part'}` }), row('Side', seg(at.side, [...SIDE_NAMES.map(([k]) => [k, k]), ['all', 'All']], turn)),
-    el('div', { className: 'grid' }, ...[['window', 'Window'], ['slit', 'Arrow slit'], ['door', 'Door'], ['gate', 'Gate'], ['deckdoor', 'Deck door'], ['cannon', 'Cannon'], ...(on.some(p => p.kind === 'tower') ? [['ladder', 'Ladder'], ['stairs', 'Stairs'], ['down', 'Stairs down']] : [])].map(([k, t]) => btn(t, () => addToWalls(k), { value: k }))),
+    el('div', { className: 'grid' }, ...[['window', 'Window'], ['slit', 'Arrow slit'], ['door', 'Door'], ['gate', 'Gate'], ['deckdoor', 'Deck door'], ['swing', 'Working door'], ['flip', 'Flip-up panel'], ['cannon', 'Cannon'], ...(on.some(p => p.kind === 'tower') ? [['ladder', 'Ladder'], ['stairs', 'Stairs'], ['down', 'Stairs down']] : [])].map(([k, t]) => btn(t, () => addToWalls(k), { value: k }))),
     el('p', { className: 'dim', textContent: 'Click the wall where you want it, then press a button.' })];
 }
 const topOf = () => { const h = hostFor(p => p.kind === 'tower'); return h?.deck; };
@@ -447,7 +454,7 @@ function leftPanel() {
     el('p', { className: 'dim', textContent: FAMOUS.some(c => c.name === doc.name) ? 'Used for the next generated castle.' : tally + (!gen.auto && few ? ' Towers include the four corner ones.' : '') }), genSym, row('Seed', seed, 'seed'),
     btn('New castle', () => { gen.seed = 1 + Math.floor(Math.random() * 99999); runGen(); }, { className: 'main wide' }),
     btn('Surprise me', () => { const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); gen = { seed: r(1, 99999), type: ['compact', 'rambling', 'courtyard', 'grand'][r(0, 3)], size: r(1, 10), height: r(1, 8), variety: r(1, 10), auto: true, towers: gen.towers, houses: gen.houses, symmetric: Math.random() < .3, round: ['square', 'mixed', 'mixed', 'round'][r(0, 3)], slope: gen.slope }; runGen(); }, { className: 'wide' }),
-    btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
+    btn('Your original castle', () => { const d = original(); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { className: 'wide' }), btn('Your second castle', () => { const d = second(); d.style.finish = doc.style.finish; load(d); }, { className: 'wide', title: 'With stairs, cannons and working doors' }), btn('Start empty', () => load(emptyDoc({ finish: doc.style.finish })), { className: 'wide' }),
     el('h2', { textContent: 'Famous castles' }), el('div', { className: 'grid' }, ...FAMOUS.map(c => btn(c.name.replace(' Castle', ''), () => { const d = freshCopy(c); d.style = { ...d.style, finish: doc.style.finish }; load(d); }, { title: c.about, className: doc.name === c.name ? 'on' : '' }))),
     el('p', { className: 'dim', textContent: FAMOUS.find(c => c.name === doc.name)?.about || 'Simplified versions. Change them like any other castle.' }));
 }
@@ -462,7 +469,7 @@ function inspector(o) {
   if (o.kind === 'house') out.push(slider('Width', o.w, 8, 120, .5, set('w')), ...(o.ridge === 'cone' ? [] : [slider('Depth', o.d, 8, 120, .5, set('d'))]), slider('Height', o.height, 20, 140, 1, v => { setTop(o, v); settle(); refresh(false); }), slider('Roof steepness', o.pitch ?? 1, .6, 3, .1, v => { const z = layout(doc).parts.get(o.id).z1; o.pitch = v; o.height = r1(z + layout(doc).parts.get(o.id).rise); limit(o); settle(); refresh(false); }), slider('Eaves', o.eaves ?? 2, 1, 6, .5, set('eaves')), choose('Roof', o.ridge, [['x', 'East to west'], ['y', 'North to south'], ['peak', 'Pointed'], ['cone', 'Round, with a cone']], v => { o.ridge = v; limit(o); }), check('Upper room level with deck', o.floor === 'deck', v => { o.floor = v ? 'deck' : null; }), check('Solid, no room inside', !!o.solid, v => { o.solid = v || undefined; limit(o); }), stands(), ...bottom(), ...(o.ridge === 'cone' ? [] : [hatch()]));
   if (o.kind === 'leanto') out.push(choose('Side', o.side, SIDE_NAMES, v => { o.side = v; limit(o); }), slider('Position', o.u, -30, 30, .5, set('u')), slider('Width', o.w, 6, 60, .5, set('w')), slider('Depth', o.d, 4, 24, .2, set('d')), slider('Height', o.h, 10, 60, .5, set('h')));
   if (o.kind === 'yard') out.push(slider('Width', o.w, 2, 240, .5, set('w')), slider('Depth', o.d, 2, 240, .5, set('d')), slider('Thickness', o.h, .8, 20, .2, set('h')), check('Stone sides', !!o.faced, v => { o.faced = v || undefined; }));
-  if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), check('Arched', !!o.arch, v => { o.arch = v; })); }
+  if (o.kind === 'opening') { const h = L.parts.get(o.host), a = openingAt(L, o); out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), check('At deck level', o.z === 'deck', v => { o.z = v ? 'deck' : r1(a ? a.z0 - h.base : 0); limit(o); }), ...(o.z === 'deck' ? [] : [slider('Height up', o.z, 0, 100, .5, set('z'))]), slider('Width', o.w, 1, 24, .2, set('w')), slider('Height', o.h, 1, 40, .2, set('h')), ...(o.door ? [] : [check('Arched', !!o.arch, v => { o.arch = v; })]), ...doorRows(o)); }
   if (o.kind === 'cannon') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), slider('Position', o.u, -40, 40, .5, set('u')), slider('Height up', o.z, 3, 100, .5, set('z')), slider('Barrel', o.r, 1.2, 3.5, .1, set('r')));
   if (o.kind === 'stairs') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; limit(o); }), choose('Climbing', String(o.way), ways(o), v => { o.way = +v; limit(o); }), slider('Position', o.u, -60, 60, .5, set('u')), slider('Width', o.w, 4, 30, .5, set('w')), slider('Steepness', o.steep ?? 1, .6, 1.5, .1, set('steep')));
   if (o.kind === 'ladder') out.push(choose('Side', o.side, SIDE_NAMES, v => { spot = null; o.side = v; o.u = 0; }), slider('Position', o.u, -40, 40, .5, v => { const h = find(o.host), n = o.side === 'N' || o.side === 'S' ? h.nx : h.ny, m = (n - 1) / 2 * P - 3; o.u = r1(clamp(v, -m, m)); settle(); refresh(false); }));
@@ -470,6 +477,16 @@ function inspector(o) {
   out.push(el('div', { className: 'row3' }, btn('Duplicate', copy), btn('Delete', remove), ...more()));
   return out;
 }
+/** turns an opening into a working door and back */
+function doorRows(o) {
+  const right = o.side === 'S' || o.side === 'E' ? 1 : -1;           // +u is on your right there, seen from outside
+  return [choose('Working door', o.door || '', [['', 'No, just an opening'], ['swing', 'Door that snaps in'], ['flip', 'Flip-up panel']], v => {
+    const was = clone(o), k = layout(doc).k; if (!v) { delete o.door; delete o.hinge; return; }
+    o.door = v; o.arch = false; if (!was.door || v !== was.door) { o.w = Math.max(v === was.door ? o.w : 0, DOORS[v].size[0] * k); o.h = DOORS[v].size[1] * k; } limit(o); const why = doorAt(layout(doc), o).why;
+    if (why) { for (const q of Object.keys(o)) delete o[q]; Object.assign(o, was); setTimeout(() => note(`Not here: ${why}.`), 0); }
+  }), ...(!o.door ? [] : [...(o.door === 'swing' ? [choose('Hinge', String((o.hinge || 1) * right), [['-1', 'Left, from outside'], ['1', 'Right, from outside']], v => { o.hinge = +v * right; })] : []), check('Wood grain', !o.smooth, v => { o.smooth = !v || undefined; }), ajarRow(), el('p', { className: 'dim', textContent: 'Prints flat in its own file, in any color, and snaps in. Its real size stays the same at any print scale.' })])];
+}
+const ajarRow = () => row('Show doors', seg(ajar, [[false, 'Closed'], [true, 'Open']], v => { ajar = v; showDoors(); panels(); }));
 /** which way stairs can go: along the wall either way, or straight at it when they are outside */
 const ways = o => { const ns = o.side === 'N' || o.side === 'S'; return [...(find(o.host)?.round ? [] : [['1', ns ? 'Toward the east' : 'Toward the north'], ['-1', ns ? 'Toward the west' : 'Toward the south']]), ...(o.down ? [] : [['0', 'Straight at the wall']])]; };
 const tiedTo = o => o.link ? doc.parts.filter(q => q.link === o.link && q !== o).length : 0;
@@ -520,7 +537,7 @@ function stylePanel() {
     ...(doc.style.finish === 'stone' ? [check('Shingled roofs', doc.style.shingles !== false, v => { doc.style.shingles = v; }), btn('Reshuffle the stones', () => { doc.style.seed = 1 + Math.floor(Math.random() * 9999); commit(); }, { className: 'wide' })] : [])];
 }
 function printPanel() {
-  return [el('h2', { textContent: 'Print' }), slider('Scale %', doc.style.scale, 50, 200, 1, v => { doc.style.scale = clamp(v, 20, 400); if (last) status(last, true); }),
+  return [el('h2', { textContent: 'Print' }), slider('Scale %', doc.style.scale, 50, 200, 1, v => { const k = doc.style.scale; doc.style.scale = clamp(v, 20, 400); for (const o of doc.features) if (o.door) { o.w = r2(o.w * k / doc.style.scale); o.h = r2(o.h * k / doc.style.scale); } if (last) status(last, true); }),
     el('p', { className: 'dim', textContent: `New castles can be up to ${Math.round(roomFor(doc.style.scale) / 5) * 5} mm wide before scaling. A smaller scale fits a bigger castle on the plate, with finer detail.` })];
 }
 function addPanel() {
@@ -529,7 +546,7 @@ function addPanel() {
 }
 
 // ---------- menus: one at a time, hanging from the button m-<name> ----------
-const MENUS = { castle: () => [...symPanel(), ...stylePanel(), ...printPanel()], add: addPanel, wall: wallPanel, more: moreItems };
+const MENUS = { castle: () => [...symPanel(), ...stylePanel(), ...(last?.doors.length ? [ajarRow()] : []), ...printPanel()], add: addPanel, wall: wallPanel, more: moreItems };
 const ONCE = ['add', 'more'];                                      // these close when something is picked; the others stay open
 function toggleMenu(k) { if (menu) { const was = menu; closeMenu(); if (was === k) return; } menu = k; if (k === 'wall') { what = 'window'; spot ??= { ...aimAt(), auto: true }; drawSel(); } showMenu(true); }
 function closeMenu(back) { const was = menu, b = was && $('m-' + was); menu = null; showMenu(); if (was === 'wall') { if (spot?.auto) spot = null; what = 'window'; drawSel(); } if (back) b?.focus(); }
@@ -583,6 +600,10 @@ async function output(kind) {
   if (r.open || r.pieces > 1) { if (!confirm(r.open ? 'This castle is not watertight, so it may not slice correctly. Export anyway?' : `This castle is in ${r.pieces} separate pieces. Export anyway?`)) return; }
   const q = place(r, doc.style.scale), n = `${fileName()}-${doc.style.finish}-${doc.style.scale}`;
   if (kind === 'stl') give(stl(q.castle), n + '.stl'); if (kind === '3mf') give(threeMf(q.castle), n + '.3mf'); if (kind === 'p2s') give(p2s(q, doc.name, { settings, model }), n + '-P2S.3mf');
+  if (r.doors.length) {                                            // their own file, so they can be another color
+    const d = layDoors(r.doors), m = `${fileName()}-doors-${doc.style.scale}`; await new Promise(f => setTimeout(f, 400));
+    if (kind === 'stl') give(stl(d.castle), m + '.stl'); if (kind === '3mf') give(threeMf(d.castle), m + '.3mf'); if (kind === 'p2s') give(p2s(d, doc.name + ' doors', { settings, model }, true), m + '-P2S.3mf'); note(`Two files saved: the castle, and its ${r.doors.length > 1 ? 'doors' : 'door'} to print flat.`);
+  }
 }
 $('xstl').onclick = () => output('stl'); $('x3mf').onclick = () => output('3mf'); $('xp2s').onclick = () => output('p2s');
 $('save').onclick = () => give(JSON.stringify(doc, null, 1), fileName() + '.castle.json', 'application/json'); $('open').onclick = () => $('file').click();

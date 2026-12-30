@@ -1,9 +1,10 @@
 // Parts list -> one watertight solid, using Manifold (the engine the original Python scripts use)
 import { W, P, PH, MH, FL, WT, PT, F, RO, RE, RT, LS, LO, LW, layout, circle, sag, sideOf, sideRect, grow, overlap, hits, openingAt, ladderAt, stairsAt, portOf, isHole } from './layout.js';
 import { plan, carveJob, grooves } from './stone.js';
+import { makeDoors } from './doors.js';
 
 export function makeBuilder(M3) {
-  const { Manifold, CrossSection } = M3;
+  const { Manifold, CrossSection } = M3, D = makeDoors(M3);
   let bin = [], tags = new Map();
   const T = m => (bin.push(m), m);                                 // everything made here is freed after the build
   const tag = (m, part, mat, more) => { const o = T(m.asOriginal()); tags.set(o.originalID(), { part, mat, ...more }); return o; };      // more: feat = the stairs or cannon it belongs to
@@ -168,8 +169,8 @@ export function makeBuilder(M3) {
     const r = sideRect(f, u0, u1, 0, 5.4), len = q => f.ax ? (f.s > 0 ? q.y0 - f.c : f.c - q.y1) : (f.s > 0 ? q.x0 - f.c : f.c - q.x1);
     for (const j of L.infos) if (j !== a.h && j !== a.h.host && hits(r, j.body) && j.z1 > z0 + 1 && j.base < z1 - 1) reach = Math.max(reach, len(j.body) + WT + .5);
     const lo = z0 < .01 ? -1 : z0, R = o.w / 2, sp = Math.max(z0 + .5, z1 - R), poly = [[u0, lo], [u1, lo]];
-    if (o.arch) for (let k = 0; k <= 24; k++) { const q = Math.PI * k / 24; poly.push([o.u + R * Math.cos(q), sp + (z1 - sp) * Math.sin(q)]); } else poly.push([u1, z1], [u0, z1]);
-    return tag(punch(f, poly, -WT - .5 - sag(f, Math.abs(o.u) + o.w / 2), reach), a.h.p.id, 'inner');
+    if (o.arch && !o.door) for (let k = 0; k <= 24; k++) { const q = Math.PI * k / 24; poly.push([o.u + R * Math.cos(q), sp + (z1 - sp) * Math.sin(q)]); } else poly.push([u1, z1], [u0, z1]);
+    return tag(punch(f, poly, -Math.max(WT + .5, o.door ? Math.min(5.4 * L.k, sideOf(a.h.body, o.side === 'N' || o.side === 'S' ? 'E' : 'N').len / 2) : 0) - sag(f, Math.abs(o.u) + o.w / 2), reach), a.h.p.id, 'inner');
   }
 
   function ladder(o, L) {                                           // treads on a solid back, so it prints
@@ -209,7 +210,7 @@ export function makeBuilder(M3) {
     bin = []; tags = new Map();
     const t0 = Date.now(), L = layout(doc), warnings = []; L.slope = !!doc.style.slope;
     if (!L.infos.length) return null;
-    const solids = [], airs = [], wood = [], cuts = [], blockers = [];
+    const solids = [], airs = [], wood = [], cuts = [], blockers = [], props = [], hung = [], voids = [];
     const flights = doc.features.filter(o => o.kind === 'stairs').map(o => ({ o, a: stairsAt(L, o) })), doors = L.bottom ? doc.features.filter(isHole).map(o => openingAt(L, o)).filter(Boolean).map(a => ({ r: sideRect(a.f, a.u0 - .8, a.u1 + .8, -WT - 4, WT + 4), z0: a.z0, z1: a.z1 })) : [];
     L.infos.forEach((i, n) => {
       solids.push(...shell(i, L)); if (i.p.kind === 'tower' && !i.p.bare) solids.push(parapet(i, L, flights.filter(q => q.a && !q.a.down && q.a.h === i).map(({ a }) => sideRect(a.f, ...a.gate, -W - 1 - sag(a.f, Math.max(...a.gate.map(Math.abs))), 1))));
@@ -226,16 +227,19 @@ export function makeBuilder(M3) {
     for (const o of doc.features) {
       if (o.kind === 'stairs') continue;
       if (o.kind === 'cannon') { const c = cannon(o, L); if (c) { wood.push(c); cuts.push(opening(o, L)); } continue; }
-      if (o.kind === 'opening') { const c = opening(o, L); if (c) cuts.push(c); else warnings.push({ id: o.id, text: `${o.name || 'Door'}: there is no deck on that side, so it is left out` }); }
+      if (o.kind === 'opening') { const c = opening(o, L), q = c && o.door ? D.fit(o, L, T, tag, -1) : null; if (q?.why) warnings.push({ id: o.id, text: `${o.name || 'Door'}: ${q.why}, so it is just an opening` }); else if (q) { cuts.push(...q.cuts); blockers.push(...q.bars); props.push(...q.props); hung.push(q); }
+        if (c) { cuts.push(c); voids.push({ id: o.id, c }); } else warnings.push({ id: o.id, text: `${o.name || 'Door'}: there is no deck on that side, so it is left out` }); }
       else { const c = ladder(o, L); if (c) { wood.push(...c.wood); cuts.push(c.cut); } }
     }
+    for (const q of hung) wood.push(tag(less(q.frame, [...voids.filter(v => v.id !== q.id).map(v => v.c), ...hung.filter(p => p !== q).flatMap(p => p.cuts)]), q.a.h.p.id, 'inner'));      // a frame never fills the doorway or the hinge holes next to it
     let out = less(sum(solids), [...airs, ...cuts]);
     const w = wood.length ? T(sum(wood).trimByPlane([0, 0, 1], 0)) : null;
     let m = T((w ? T(out.add(w)) : out).trimByPlane([0, 0, 1], 0));      // before the carving, which only ever takes away
-    return { doc, t0, L, warnings, blockers, stone, out, w, m, bin, tags, jobs: stone ? plan(M3, T, m, tags, doc, L) : [] };
+    for (const q of hung) if (D.sweep(q, m, T).some(v => v > .05)) warnings.push({ id: q.id, text: `${q.name}: something is in the way, so it can't open` });
+    return { doc, t0, L, warnings, blockers, props, hung, stone, out, w, m, bin, tags, jobs: stone ? plan(M3, T, m, tags, doc, L) : [] };
   }
   function finish(s, carved = [], keep = false) {
-    bin = s.bin; tags = s.tags; const { t0, warnings, blockers, stone, w } = s; let { m } = s; const cuts = carved.filter(Boolean).map(d => grooves(M3, T, tags, d));
+    bin = s.bin; tags = s.tags; const { t0, warnings, blockers, props, hung, stone, w } = s, data = b => { const q = b.getMesh(); return { pos: strip(q), tri: q.triVerts }; }; let { m } = s; const cuts = carved.filter(Boolean).map(d => grooves(M3, T, tags, d));
     if (cuts.length) { const j = T(Manifold.union(cuts)); m = less(m, [w ? T(j.subtract(w)) : j]); }
     if (stone) m = T(m.simplify(.004));
     let pieces = 1;
@@ -249,13 +253,13 @@ export function makeBuilder(M3) {
     }
     const res = {
       mesh: { pos: strip(g), tri: g.triVerts, face, tags: list }, pieces, warnings, volume: m.volume(), status: String(m.status()),
-      min: [...bb.min], max: [...bb.max], blockers: blockers.map(b => { const q = b.getMesh(); return { pos: strip(q), tri: q.triVerts }; }),
+      min: [...bb.min], max: [...bb.max], blockers: blockers.map(data), props: props.map(data), doors: hung.map(D.hang),
     };
     if (keep) res.manifold = m.translate([0, 0, 0]);
     for (const b of bin) b.delete(); bin = [];
     res.ms = Date.now() - t0; return res;
   }
-  return { build, start, finish, carveJob: j => carveJob(M3, j) };
+  return { build, start, finish, sweep: D.sweep, carveJob: j => carveJob(M3, j) };
 }
 const strip = g => { if (g.numProp === 3) return g.vertProperties; const n = g.vertProperties.length / g.numProp, o = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) o[i * 3 + k] = g.vertProperties[i * g.numProp + k]; return o; };
 export function ccw(p) { let a = 0; p.forEach((q, i) => { const r = p[(i + 1) % p.length]; a += q[0] * r[1] - r[0] * q[1]; }); return a < 0 ? [...p].reverse() : p; }

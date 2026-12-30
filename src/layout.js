@@ -9,7 +9,7 @@
 //           hang = true on a tower or house: base is a height, and it grows out of a wall there on a pointed foot
 //           yard   {x,y,w,d,h}                                   thin courtyard floor that joins separate parts; faced = stone sides, for terraces and low walls
 //           leanto {host,side,u,w,d,h}                           low sloped roof against another part
-// features: opening {host,side,u,z,w,h,arch}                     z above the host's base, or 'deck'
+// features: opening {host,side,u,z,w,h,arch}                     z above the host's base, or 'deck'; door = 'swing'|'flip': a working door in it, hinge = 1|-1: at the +u or -u side, smooth = no wood grain
 //           ladder  {host,side,u}                                from the deck (or ground) below up to a tower's deck
 //           stairs  {host,side,u,w,way,steep,down}               solid steps to a tower's deck. way = 1|-1: climbing along the wall toward +u or -u, 0: straight at it.
 //                                                                u = middle of the gap in the battlements; down = inside instead, from the deck to the room below (u = middle of the flight)
@@ -25,6 +25,8 @@ export const LS = .64, LO = 3.2;              // lean-to: slope, eave overhang
 export const LW = 5.2, LRUN = .322;           // ladder: width, run per mm of rise
 export const BOT = 3, SPAN = 19;              // thickness of a closed bottom; widest ceiling (real mm) that prints well without support
 export const STEP = 2.7, LAND = 6, FOOT = 5, SIDEW = 1.6;     // stairs: height of a step, landing at the top, room at the foot of inside ones, wall beside them
+/** working doors, in real mm: sizes that fit the hinge, what a new one gets, depth of the hinge's axis in the wall, and how much wall they need around them */
+export const DOORS = { swing: { w: [13, 18], h: [11.5, 22], size: [13.2, 12.4] }, flip: { w: [16, 30], h: [14, 26], size: [24, 17] } }, AO = 2.1, JAMB = 3;
 /** is this feature a hole in a wall? */
 export const isHole = o => o.kind === 'opening' || o.kind === 'cannon';
 /** the window a cannon stands in */
@@ -95,7 +97,7 @@ export function layout(doc) {
     } else if (typeof i.p.floor === 'number') i.floor = i.base + i.p.floor;
     i.ceil = Math.max((i.floor ?? i.base) + 8, i.z1 - 10.4);
   }
-  return { parts, infos, warnings, bottom: doc.style?.bottom ? BOT : 0, span: SPAN / ((doc.style?.scale || 100) / 100) };
+  return { parts, infos, warnings, slope: !!doc.style?.slope, bottom: doc.style?.bottom ? BOT : 0, k: 100 / (doc.style?.scale || 100), span: SPAN / ((doc.style?.scale || 100) / 100) };
 }
 
 /** Highest open deck under a point, or null */
@@ -113,7 +115,7 @@ export function openingAt(L, o) {
     const r = sideRect(f, o.u - .1, o.u + .1, W + .3, W + .5);
     z0 = deckAt(L, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, h.crown, h);
     if (z0 === null || z0 < h.base) return null;
-  } else z0 = h.base ? h.base + o.z : Math.max(o.z, L.bottom || 0);
+  } else z0 = h.base ? h.base + o.z : Math.max(o.z, L.bottom || 0, o.door ? JAMB * L.k : 0);      // a working door needs a sill for its hinge
   return { h, f, z0, z1: z0 + o.h, u0: o.u - o.w / 2, u1: o.u + o.w / 2 };
 }
 
@@ -151,4 +153,20 @@ function wellAt(L, h, o) {
   const poly = [[end + way * .3, floor - .3], [end + way * .3, top - q.s]]; for (let k = 1; k < q.n; k++) poly.push([end - way * k * q.t, top - k * q.s], [end - way * k * q.t, k + 1 < q.n ? top - (k + 1) * q.s : floor - .3]);
   const low = Math.min(q.n - 1, Math.max(3, Math.ceil((F + 10) / q.s)));      // the deck stays where there is headroom under it
   return { h, f, foot: floor, z0: floor, top, way, w, down: true, n0, rect: all, poly, solid: rect(end, start), room: rect(end, end - way * len), hole: rect(end, end - way * low * q.t), wall: sideRect(f, Math.min(start, end + way * .3), Math.max(start, end + way * .3), -n0 - w - SIDEW, -n0 - w) };
+}
+
+/**
+ * Where a working door hangs. M turns the door's own axes (real mm, see doors.js) into castle units; J, Lo = the opening's edges before and after the hinge along the door, H = its size along the hinge.
+ * { why } instead when it can't be built there.
+ */
+export function doorAt(L, o) {
+  const a = openingAt(L, o), D = DOORS[o.door], k = L.k; if (!a) return { why: 'there is no deck on that side' }; const { h, f, z0, z1, u0, u1 } = a, top = h.p.kind === 'tower' ? h.deck : h.p.kind === 'house' ? h.z1 - 1 : h.z1 - .6, e = .01;
+  if (h.body.round) return { why: 'a working door needs a straight wall' }; const w = (u1 - u0) / k, t = (z1 - z0) / k;
+  if (w < D.w[0] - e || t < D.h[0] - e) return { why: `a working door needs an opening of at least ${D.w[0]} by ${D.h[0]} mm` }; if (w > D.w[1] + e || t > D.h[1] + e) return { why: `a working door can be at most ${D.w[1]} by ${D.h[1]} mm` };
+  if (Math.max(-u0, u1) + (JAMB + .3) * k > f.len / 2 + e || z1 + JAMB * k > top + e) return { why: 'a working door needs more wall around it' };
+  const thick = sideOf(h.body, o.side === 'N' || o.side === 'S' ? 'E' : 'N').len; if (thick < 7.9 * k) return { why: 'the wall is too thin for its hinge' }; if (h.p.hatch === o.side && Math.abs(o.u) < (u1 - u0) / 2 + 3.4) return { why: 'the ladder inside is right behind it' };
+  const over = h.p.kind === 'tower' && h.p.overhang > 0 ? h.zb - (L.slope ? h.p.overhang : 0) : h.p.kind === 'house' ? h.eave - 1 - (L.slope && h.ro > RO ? h.ro : 0) : 1e9; if (z1 > over - .2 * k) return { why: 'a working door has to stay below what sticks out above it' };
+  const flip = o.door === 'flip', s = flip ? 1 : o.hinge || 1, J = flip ? 2.2 : 2, H = flip ? w : t, Lo = (flip ? t : w) - J, U = [0, 0, 0], N = [0, 0, 0], Z = [0, 0, 1], O = [0, 0, 0]; U[1 - f.ax] = 1; N[f.ax] = f.s;
+  O[f.ax] = f.c - f.s * AO * k; O[1 - f.ax] = f.mid + (flip ? u0 : s > 0 ? u1 - J * k : u0 + J * k); O[2] = flip ? z1 - J * k : z0; const m = (v, q) => [...v.map(x => x * q * k), 0];
+  return { id: o.id, name: o.name || 'Door', type: o.door, thick, a, k, J, Lo, H, Ld: Lo - .4, top, deck: o.z === 'deck', M: flip ? [...m(Z, -1), ...m(N, 1), ...m(U, 1), ...O, 1] : [...m(U, -s), ...m(N, 1), ...m(Z, 1), ...O, 1], peg: flip ? [Lo - 4.8, H / 2, 2.8] : [Lo - 2.8, H / 2, o.z === 'deck' ? 1.2 : 2.8], grain: !o.smooth, seed: o.id };
 }
