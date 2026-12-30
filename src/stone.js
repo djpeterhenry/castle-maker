@@ -33,7 +33,8 @@ export function plan(M3, T, solid, tags, doc, L) {
   const seed = doc.style.seed || 1, jobs = [];
   // every flat, upright wall face of the finished castle, grouped by plane and part
   const g = solid.getMesh(), V = g.vertProperties, np = g.numProp, planes = new Map(), bent = curved(g, tags, L);
-  if (doc.style.floors) jobs.push(...planFloors(M3, T, g, tags, L, seed));
+  const edges = [];                                               // where the joints of floors reach the edge of a wall: { z, meet(ax, s, c) -> { lo, hi, at } or null }
+  if (doc.style.floors) jobs.push(...planFloors(M3, T, g, tags, L, seed, edges));
   for (let r = 0; r < g.runOriginalID.length; r++) {
     const t = tags.get(g.runOriginalID[r]); if (!t || !['wall', 'slope', 'step'].includes(t.mat)) continue;
     for (let i = g.runIndex[r]; i < g.runIndex[r + 1]; i += 3) {
@@ -53,7 +54,7 @@ export function plan(M3, T, solid, tags, doc, L) {
       }
     }
   }
-  if (doc.style.steps) jobs.push(...planSteps(M3, T, g, tags, doc, L, seed));
+  if (doc.style.steps) jobs.push(...planSteps(M3, T, g, tags, doc, L, seed, edges));
   // rows line up all around the castle
   const R0 = rng(hash('rows' + seed)), top = Math.max(...L.infos.map(i => i.crown)) + 9, lines = [0];
   while (lines.at(-1) < top) lines.push(lines.at(-1) + ROW * (.82 + .36 * R0()));
@@ -85,9 +86,9 @@ export function plan(M3, T, solid, tags, doc, L) {
   }
   const flights = doc.style.steps ? doc.features.flatMap(o => o.kind === 'stairs' && !o.down ? flightOf(L, o) || [] : []) : [], walls = sharedWalls(M3, T, flats, L, lines, joint, flights);
   for (const pl of flats) {
-    const { part, feat, ax, s, c, n, up, d, reg } = pl, wall = walls.get(pl), here = up ? [] : flights.filter(q => (wall?.members || [pl]).some(m => meets(q, m))), side = here.filter(q => q.c !== ax && (wall?.members || [pl]).some(m => m.feat === q.id)), bb = (wall?.reg || reg).bounds(), lo = bb.min[1], hi = bb.max[1];
+    const { part, feat, ax, s, c, n, up, d, reg } = pl, wall = walls.get(pl), here = up ? [] : flights.filter(q => (wall?.members || [pl]).some(m => meets(q, m))), tops = up ? [] : edges.flatMap(e => e.z > (wall?.reg || reg).bounds().min[1] + 1 ? e.meet(ax, s, c).filter(q => q.hi - q.lo > 1.5).map(q => ({ z: e.z, ...q })) : []), side = here.filter(q => q.c !== ax && (wall?.members || [pl]).some(m => m.feat === q.id)), bb = (wall?.reg || reg).bounds(), lo = bb.min[1], hi = bb.max[1];
     const sp = up ? [] : special.filter(q => q.ax === ax && q.s === s && Math.abs(q.c - c) < .02 && q.poly.some(v => v[1] > lo && v[1] < hi)).map(q => q.poly), all = up ? null : joint.has(part) ? joint.get(part)(here) : rowsOf(L.parts.get(part)), used = up ? null : all.filter((z, k, a) => (a[k + 1] ?? z) > lo - .1 && (a[k - 1] ?? z) < hi + .1 && !(joint.has(part) && (z > lo + .01 && z < lo + 1.4 || z < hi - .01 && z > hi - 1.4)));
-    jobs.push({ type: 'flat', part, ...feat && { feat }, seed: hash((wall?.key || pl.key) + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), ...wall && { wall: wall.reg.toPolygons() }, rows: used, ...!up && joint.has(part) && { odd: used.map(z => all.indexOf(z) % 2) }, ...side.length && { steps: side.flatMap(q => q.treads.slice(1).map(t => ({ ...t, s: q.s }))) }, frames: sp });
+    jobs.push({ type: 'flat', part, ...feat && { feat }, seed: hash((wall?.key || pl.key) + seed), ax, s, c, n, up, d, polys: reg.toPolygons(), ...wall && { wall: wall.reg.toPolygons() }, rows: used, ...!up && joint.has(part) && { odd: used.map(z => all.indexOf(z) % 2) }, ...side.length && { steps: side.flatMap(q => q.treads.slice(1).map(t => ({ ...t, s: q.s }))) }, ...tops.length && { tops }, frames: sp });
   }
   if (doc.style.shingles !== false) jobs.push(...planRoofs(M3, T, g, tags, L, seed, bent));
   jobs.push(...planRound(M3, T, bent, doc, L, rowsOf, special, seed));
@@ -193,9 +194,12 @@ function carveFlat(M3, T, tag, pl) {
         }
         const n = Math.max(1, Math.round((b - a) / LEN)), f = Array.from({ length: n }, () => rnd(.65, 1.35));
         if (n > 1) { const k = ((pl.odd ? pl.odd[i] : i) + pl.ax) % 2; f[0] = k ? 1.3 : .72; f[n - 1] = k ? 1.3 : .72; }     // long and short corner stones take turns
-        const tot = f.reduce((x, y) => x + y), u = [a]; for (const v of f) u.push(u.at(-1) + v / tot * (b - a));
-        u[0] -= j ? Math.min(3, (a - sp[j - 1][1]) / 2) : 3; u[n] += j < sp.length - 1 ? Math.min(3, (sp[j + 1][0] - b) / 2) : 3;
-        for (let k = 0; k < n; k++) { const m = pl.up ? corbel(u[k], u[k + 1], Z[i], Z[i + 1], !i, i + 2 === Z.length) : stone(rect(u[k], u[k + 1], z0, ends(u[k], u[k + 1]) ? z1 + .6 : z1), z1 > hi || ends(u[k], u[k + 1])); if (m) S.push(m); }
+        const tot = f.reduce((x, y) => x + y); let u = [a]; for (const v of f) u.push(u.at(-1) + v / tot * (b - a));
+        for (const t of pl.tops || []) if (Math.abs(Math.min(Z[i + 1], hi) - t.z) < .05 && t.lo < b - .5 && t.hi > a + .5) {      // the edge of a floor: its slabs are the stones of this course
+          const at = t.at.filter(v => v > a + .6 && v < b - .6), ends = [...at, ...t.lo > a + 1 ? [t.lo] : [], ...t.hi < b - 1 ? [t.hi] : []], near = v => v > t.lo - .5 && v < t.hi + .5 || ends.some(q => Math.abs(q - v) < 1.6); u = [a, ...[...u.slice(1, -1).filter(v => !near(v)), ...at].sort((x, y) => x - y), b];
+        }
+        const n1 = u.length - 1; u[0] -= j ? Math.min(3, (a - sp[j - 1][1]) / 2) : 3; u[n1] += j < sp.length - 1 ? Math.min(3, (sp[j + 1][0] - b) / 2) : 3;
+        for (let k = 0; k < n1; k++) { const m = pl.up ? corbel(u[k], u[k + 1], Z[i], Z[i + 1], !i, i + 2 === Z.length) : stone(rect(u[k], u[k + 1], z0, ends(u[k], u[k + 1]) ? z1 + .6 : z1), z1 > hi || ends(u[k], u[k + 1])); if (m) S.push(m); }
       });
     }
     if (!S.length) return null;
@@ -215,7 +219,7 @@ function carveFlat(M3, T, tag, pl) {
 const PD = .3, PG = .5, SLAB = 6, PAVE = 4.4;                      // groove depth and width, typical slab length, row height
 
 /** the decks and courtyard floors, one job for each stretch of floor at one height, whichever parts it belongs to */
-function planFloors(M3, T, g, tags, L, seed) {
+function planFloors(M3, T, g, tags, L, seed, edges) {
   const V = g.vertProperties, np = g.numProp, open = L.infos.filter(i => i.p.kind === 'tower' || i.p.kind === 'yard'), levels = new Map(), out = [];
   for (let r = 0; r < g.runOriginalID.length; r++) {
     if (!['wall', 'ground'].includes(tags.get(g.runOriginalID[r])?.mat)) continue;
@@ -227,15 +231,19 @@ function planFloors(M3, T, g, tags, L, seed) {
     }
   }
   for (const [key, f] of levels) for (const reg of joined(M3, T, f.tris).decompose().map(T)) {
-    if (reg.area() < 6) continue; const b = reg.bounds(); out.push({ type: 'floor', part: f.part, seed: hash(['floor', key, r4(b.min[0]), r4(b.min[1]), seed].join('|')), z: f.z, polys: reg.toPolygons() });
+    if (reg.area() < 6) continue; const b = reg.bounds(), polys = reg.toPolygons(), slabs = pave(M3, T, polys, hash(['floor', key, r4(b.min[0]), r4(b.min[1]), seed].join('|'))).toPolygons(); out.push({ type: 'floor', part: f.part, z: f.z, polys, slabs });
+    edges.push({ z: f.z, meet: (ax, s, c) => {                     // along a line just inside the edge, every gap between two slabs is a joint
+      const x = [], w = c - s * .05; for (const p of slabs) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[ax] > w) !== (b[ax] > w)) x.push(a[1 - ax] + (b[1 - ax] - a[1 - ax]) * (w - a[ax]) / (b[ax] - a[ax])); }
+      x.sort((a, b) => a - b); const runs = []; for (let i = 0; i + 1 < x.length; i += 2) { const q = runs.at(-1); if (q && x[i] - q.hi < 1.2) { if (x[i] - q.hi > .1) q.at.push((x[i] + q.hi) / 2); q.hi = x[i + 1]; } else runs.push({ lo: x[i], hi: x[i + 1], at: [] }); } return runs;
+    } });
   }
   return out;
 }
 /** slabs in uneven rows. Their tops all stay level, so things stand well on them: only the joints are cut */
-function carveFloor(M3, T, tag, job) {
-  const { CrossSection } = M3, R = rng(job.seed), rnd = (a, b) => a + (b - a) * R(), reg = T(new CrossSection(job.polys)), bb = reg.bounds(), size = [0, 1].map(k => bb.max[k] - bb.min[k]);
+function pave(M3, T, polys, seed) {
+  const { CrossSection } = M3, R = rng(seed), rnd = (a, b) => a + (b - a) * R(), reg = T(new CrossSection(polys)), bb = reg.bounds(), size = [0, 1].map(k => bb.max[k] - bb.min[k]);
   const ax = size[0] >= size[1] ? 0 : 1, at = (u, v) => ax ? [v, u] : [u, v], lo = bb.min[1 - ax], hi = bb.max[1 - ax], poly = p => T(new CrossSection([ax ? [...p].reverse() : p]));      // rows run the long way
-  const edges = job.polys.flatMap(p => p.flatMap((a, i) => { const b = p[(i + 1) % p.length]; return Math.abs(a[1 - ax] - b[1 - ax]) < .01 && Math.abs(a[ax] - b[ax]) > 2 ? [a[1 - ax]] : []; })).sort((a, b) => a - b);
+  const edges = polys.flatMap(p => p.flatMap((a, i) => { const b = p[(i + 1) % p.length]; return Math.abs(a[1 - ax] - b[1 - ax]) < .01 && Math.abs(a[ax] - b[ax]) > 2 ? [a[1 - ax]] : []; })).sort((a, b) => a - b);
   const hard = [lo]; for (const e of edges) if (e - hard.at(-1) > 2.2 && hi - e > 2.2) hard.push(e); hard.push(hi);      // rows end where the floor does, at stairwells and steps in its outline too
   const rows = [lo]; for (let k = 0; k + 1 < hard.length; k++) { const n = Math.max(1, Math.round((hard[k + 1] - hard[k]) / PAVE)), f = Array.from({ length: n }, () => rnd(.85, 1.15)), sum = f.reduce((a, b) => a + b); let v = hard[k]; for (const q of f) rows.push(v += q / sum * (hard[k + 1] - hard[k])); }
   const slabs = [];
@@ -247,12 +255,15 @@ function carveFloor(M3, T, tag, job) {
       for (let k = 0; k < n; k++) { const j = () => rnd(-.12, .12), g = PG / 2, own = T(piece.intersect(poly([at(u[k] + g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v0 + g + j()), at(u[k + 1] - g + j(), v1 - g + j()), at(u[k] + g + j(), v1 - g + j())]))); slabs.push(T(T(own.offset(-.4, 'Miter')).offset(.4, 'Miter'))); }      // no slivers along walls
     }
   }
-  const joints = T(reg.subtract(T(CrossSection.union(slabs)))); if (joints.area() < .5) return null;
+  return T(CrossSection.union(slabs));
+}
+function carveFloor(M3, T, tag, job) {
+  const joints = T(T(new M3.CrossSection(job.polys)).subtract(T(new M3.CrossSection(job.slabs)))); if (joints.area() < .5) return null;
   return T(tag(T(joints.extrude(PD + .2)), 'joint').translate([0, 0, job.z - PD]));
 }
 
 /** stairs, one job for each flight: joints across every step that carry on down its front, in other places on the next step */
-function planSteps(M3, T, g, tags, doc, L, seed) {
+function planSteps(M3, T, g, tags, doc, L, seed, edges) {
   const V = g.vertProperties, np = g.numProp, flights = new Map(), out = [], add = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
   for (const o of doc.features) if (o.kind === 'stairs') { const a = stairsAt(L, o); if (a) flights.set(o.id, { a, c: a.way ? 1 - a.f.ax : a.f.ax, s: a.way ? -a.way : a.f.s, treads: new Map(), fronts: new Map() }); }      // c, s: which way the fronts of the steps face
   for (let r = 0; r < g.runOriginalID.length; r++) {
@@ -270,6 +281,7 @@ function planSteps(M3, T, g, tags, doc, L, seed) {
       const at = f.slice(0, -1).map(v => { u += v / sum * w; return [u + j(), u, u + j()]; });      // where a joint is at the back of the step, at its edge, and at the bottom of its front
       return [{ z, at, polys: reg.toPolygons(), run: s > 0 ? [b.min[c], b.max[c]] : [b.max[c], b.min[c]], fronts: front.filter(v => { const q = v.reg.bounds(); return Math.abs(q.max[1] - z) < .05 && q.max[1] - q.min[1] < 5; }).map(v => ({ p: v.p, z0: v.reg.bounds().min[1], polys: v.reg.toPolygons() })) }];
     });
+    const l = list[0], land = levels[0]; if (a.way && l && l.z === land.z) { const b = land.reg.bounds(), back = s > 0 ? b.min[c] : b.max[c]; edges.push({ z: l.z, meet: (ax, f, p) => ax === c && f === -s && Math.abs(p - back) < .1 ? [{ lo: b.min[1 - c], hi: b.max[1 - c], at: l.at.map(v => v[0]) }] : [] }); }
     if (list.length) out.push({ type: 'steps', part: a.h.p.id, feat: id, c, s, polys: [], levels: list });
   }
   return out;

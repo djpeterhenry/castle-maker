@@ -3,12 +3,13 @@ import { build, M3 } from './engine.js'; import { weld, openEdges } from '../src
 const paved = (d, floors = true) => { d = JSON.parse(JSON.stringify(d)); d.style.finish = 'stone'; d.style.floors = floors || undefined; return build(d, { stone: true, keep: true }); };
 /** share of a deck, away from its walls, that is still there in a thin layer below the top */
 const left = (r, i, down) => { const t = i.body, z = i.z1 - down, b = new M3.Manifold.cube([t.x1 - t.x0 - 9, t.y1 - t.y0 - 9, .02]).translate([t.x0 + 4.5, t.y0 + 4.5, z]); return r.manifold.intersect(b).volume() / b.volume(); };
-test('paved floors are joints cut into level decks, and nothing else changes', () => {
+test('paved floors are joints cut into level decks, and nothing changes below the top course', () => {
   for (const round of [undefined, true]) for (const bare of [undefined, true]) {
     const d = { v: 1, name: 't', style: { seed: 4 }, features: [], parts: [{ id: 'a', kind: 'tower', name: 'a', x: 0, y: 0, base: 0, nx: 8, ny: 8, overhang: 0, deck: 30, hatch: null, round, bare }] }, i = layout(d).parts.get('a'), off = paved(d, false), on = paved(d);
     assert.ok(on.max.every((v, k) => Math.abs(v - off.max[k]) < .01), 'same size'); assert.equal(on.pieces, 1); assert.equal(openEdges(weld(on.mesh)), 0);
     if (!round) { const top = left(on, i, .03), under = left(on, i, .33); assert.ok(top > .7 && top < .93, `slabs cover ${top.toFixed(2)}`); assert.ok(under > .999, 'joints are .3 deep'); assert.ok(left(off, i, .03) > .999); }
-    const gone = off.manifold.subtract(on.manifold), deck = gone.intersect(new M3.Manifold.cube([200, 200, .36]).translate([-50, -50, 29.68])); assert.ok(gone.volume() > 40 && gone.volume() - deck.volume() < .1, 'only at the deck'); assert.ok(on.manifold.subtract(off.manifold).volume() < .1);      // the clean-up at the end moves other surfaces by a hair
+    const low = bare && !round ? 25.5 : 29.68, rest = m => m.volume() - m.intersect(new M3.Manifold.cube([200, 200, 30.04 - low]).translate([-50, -50, low])).volume(), gone = off.manifold.subtract(on.manifold), added = on.manifold.subtract(off.manifold);      // without battlements the floor reaches the edge, and the top course of the walls follows its joints
+    assert.ok(gone.volume() > 40 && rest(gone) < .1, 'only at the deck'); assert.ok((bare && !round ? rest(added) : added.volume()) < .1, 'nothing added elsewhere');      // the clean-up at the end moves other surfaces by a hair
   }
 });
 test('every kind of castle can have paved floors', () => {

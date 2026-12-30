@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { build, M3 } from './engine.js'; import { weld, openEdges } from '../src/solid.js';
-import { layout, sideRect, stairsAt } from '../src/layout.js';
+import { layout, sideOf, sideRect, stairsAt } from '../src/layout.js';
 const block = (id, more) => ({ id, kind: 'tower', name: id, x: 0, y: 0, base: 0, nx: 6, ny: 6, overhang: 0, deck: 30, hatch: null, ...more });
 /** how much is carved away from a thin slab of wall just behind the face y = 0 */
 const carved = (castle, x0, x1, z0, z1) => { const b = new M3.Manifold.cube([x1 - x0, .3, z1 - z0]).translate([x0, .02, z0]); return 1 - castle.intersect(b).volume() / b.volume(); };
@@ -31,4 +31,16 @@ test('with stone stairs, every step is a course of the walls it meets and its en
       const kept = r.manifold.intersect(b).volume() / b.volume(); assert.ok(kept > .97, `${what}, step at ${z.toFixed(1)}: ${kept.toFixed(2)}`);
     }
   }
+});
+test('along the edge of a paved ledge or a landing, the joints on top carry on down the side', () => {
+  /** middles of the gaps along a thin bar */
+  const gaps = (m, size, at, k) => { const p = m.intersect(new M3.Manifold.cube(size).translate(at)).decompose().map(q => { const b = q.boundingBox(); return [b.min[k], b.max[k]]; }).sort((a, b) => a[0] - b[0]); return p.slice(1).map((q, i) => (q[0] + p[i][1]) / 2); };
+  const same = (top, side, what) => { assert.ok(top.length, what); assert.equal(side.length, top.length, `${what}: ${top.map(v => v.toFixed(1))} and ${side.map(v => v.toFixed(1))}`); top.forEach((v, i) => assert.ok(Math.abs(v - side[i]) < .3, `${what}: ${v.toFixed(2)} and ${side[i].toFixed(2)}`)); };
+  for (const seed of [1, 2, 3, 4]) for (const [nx, ny] of [[9, 4], [5, 8]]) {
+    const r = build({ v: 1, name: 't', style: { finish: 'stone', seed, floors: true }, features: [], parts: [block('a', { nx, ny, deck: 20, bare: true })] }, { stone: true, keep: true }), m = r.manifold, X = (nx - 1) * 6 + 3.2, Y = (ny - 1) * 6 + 3.2;
+    for (const [what, k, off] of [['south', 0, 0], ['north', 0, Y], ['west', 1, 0], ['east', 1, X]]) {
+      const bar = (d, z) => { const n = off ? off - d - .02 : d; return k ? gaps(m, [.02, Y, .02], [n, 0, z], 1) : gaps(m, [X, .02, .02], [0, n, z], 0); }; same(bar(.7, 19.85), bar(.3, 18.7), `seed ${seed}, ${nx} by ${ny}, ${what}`);
+    }
+  }
+  for (const seed of [1, 2, 3, 4]) { const q = { id: 's', kind: 'stairs', host: 'a', side: 'S', u: 0, w: 12, way: 1 }, d = { v: 1, name: 't', style: { finish: 'stone', seed, steps: true }, features: [q], parts: [block('a', { nx: 11, deck: 24 })] }, m = build(d, { stone: true, keep: true }).manifold, a = stairsAt(layout(d), q), end = sideOf(a.h.top, 'S').mid + a.gate[1]; same(gaps(m, [.02, 11.9, .02], [end - .8, -11.95, 23.85], 1), gaps(m, [.02, 11.9, .02], [end - .3, -11.95, 22.7], 1), `landing, seed ${seed}`); }
 });
